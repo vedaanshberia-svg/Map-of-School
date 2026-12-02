@@ -1,0 +1,128 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-nums {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes zephyrGridRecede {
+  0% {
+    background-position: 0 0;
+    transform: perspective(640px) rotateX(68deg) translateY(0) translateZ(-60px) scale(1.2);
+  }
+  100% {
+    background-position: 0 64px;
+    transform: perspective(640px) rotateX(68deg) translateY(32px) translateZ(-220px) scale(1.05);
+  }
+}
+
+@keyframes zephyrCardFloat3D {
+  0% {
+    transform: perspective(1000px) rotateX(6deg) rotateY(-4deg) translateZ(0px);
+  }
+  50% {
+    transform: perspective(1000px) rotateX(1deg) rotateY(4deg) translateZ(22px);
+  }
+  100% {
+    transform: perspective(1000px) rotateX(6deg) rotateY(-4deg) translateZ(0px);
+  }
+}
+
+@keyframes zephyrStarsScroll {
+  0% {
+    transform: perspective(700px) translateZ(0px) scale(1);
+    opacity: 0.9;
+  }
+  100% {
+    transform: perspective(700px) translateZ(-320px) scale(0.72);
+    opacity: 0.35;
+  }
+}
+
+@keyframes zephyrProgressSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes zephyrSunHalo {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.96;
+  }
+}
+
+.zephyr-3d-grid {
+  background-image:
+    linear-gradient(to right, rgba(56, 189, 248, 0.22) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(56, 189, 248, 0.22) 1px, transparent 1px);
+  background-size: 64px 64px;
+  animation: zephyrGridRecede 3.2s linear infinite;
+}
+
+.zephyr-3d-grid-day {
+  background-image:
+    linear-gradient(to right, rgba(14, 116, 144, 0.16) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(14, 116, 144, 0.16) 1px, transparent 1px);
+  background-size: 64px 64px;
+  animation: zephyrGridRecede 3.4s linear infinite;
+}
+
+.zephyr-3d-card {
+  transform-style: preserve-3d;
+  animation: zephyrCardFloat3D 4.4s ease-in-out infinite;
+}
+
+.zephyr-3d-stars {
+  animation: zephyrStarsScroll 2.8s ease-in infinite;
+}
+
+.zephyr-progress-bar {
+  animation: zephyrProgressSweep 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.zephyr-sun-halo {
+  animation: zephyrSunHalo 3.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zephyr-3d-grid,
+  .zephyr-3d-grid-day,
+  .zephyr-3d-card,
+  .zephyr-3d-stars,
+  .zephyr-progress-bar,
+  .zephyr-sun-halo {
+    animation: none !important;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Sanskriti Campus Navigator — Zephyr 2026",
+  "description": "Interactive 3D campus map with live GPS tracking, shortest-path walking navigation, Food Stalls, Art Gallery, Confluence showcase, and AI Campus Help for Sanskriti The Gurukul.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
