@@ -559,6 +559,7 @@ function CampusNavigatorApp() {
     eventDateIsToday,
     onCampus: geofenceInside,
     registrationComplete,
+    arrivedAtTargetId: arrivalHoldTargetId,
     completedPlaceIds,
     groupBExplorationEndConfirmed: zephyrSettings.groupBExplorationEndConfirmed,
     groupBMimeEndMinutes: zephyrSettings.groupBMimeEndMinutes,
@@ -566,7 +567,8 @@ function CampusNavigatorApp() {
     groupCMimeEndMinutes: zephyrSettings.groupCMimeEndMinutes,
   }), [
     activeGroupId, nowMinutes, eventDateConfigured, eventDateIsToday, geofenceInside, registrationComplete,
-    completedPlaceIds, zephyrSettings.groupBExplorationEndConfirmed, zephyrSettings.groupBMimeEndMinutes,
+    arrivalHoldTargetId, completedPlaceIds,
+    zephyrSettings.groupBExplorationEndConfirmed, zephyrSettings.groupBMimeEndMinutes,
     zephyrSettings.groupCMimeAndDispersalResolution, zephyrSettings.groupCMimeEndMinutes,
   ]);
 
