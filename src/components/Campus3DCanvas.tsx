@@ -986,66 +986,26 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
     };
   }, []);
 
-  const getBadgeStyle = (accent: IdentifierAnchor['accent'], isSelected: boolean) => {
-    if (isSelected) {
-      return 'border-blue-600 bg-blue-600 text-white ring-2 ring-sky-300/90 shadow-[0_6px_18px_rgba(37,99,235,0.4)] dark:border-sky-300 dark:shadow-[0_0_18px_rgba(56,189,248,0.65)]';
+  const getBadgeStyle = (_accent: IdentifierAnchor['accent'], isSelected: boolean) => {
+    if (routeMode === 'red') {
+      return isSelected
+        ? 'border-red-700 bg-red-600 text-white ring-2 ring-red-300 shadow-xl dark:border-red-400 dark:bg-red-600'
+        : 'border-red-500 bg-white/95 text-red-800 shadow-lg hover:bg-red-50 dark:border-red-400 dark:bg-red-950/95 dark:text-red-100';
     }
-    switch (accent) {
-      case 'food':
-        return 'border-orange-500 bg-white/95 text-orange-900 shadow-lg hover:bg-orange-50 dark:border-orange-400 dark:bg-gradient-to-r dark:from-orange-950/95 dark:to-amber-950/95 dark:text-orange-100 dark:shadow-[0_6px_22px_rgba(251,146,60,0.45)] dark:hover:from-orange-900';
-      case 'art':
-        return 'border-pink-500 bg-white/95 text-pink-900 shadow-lg hover:bg-pink-50 dark:border-pink-400 dark:bg-gradient-to-r dark:from-pink-950/95 dark:to-fuchsia-950/95 dark:text-pink-100 dark:shadow-[0_6px_22px_rgba(244,114,182,0.45)] dark:hover:from-pink-900';
-      case 'show':
-        return 'border-purple-500 bg-white/95 text-purple-900 shadow-lg hover:bg-purple-50 dark:border-purple-400 dark:bg-gradient-to-r dark:from-purple-950/95 dark:to-fuchsia-950/95 dark:text-purple-100 dark:shadow-[0_6px_22px_rgba(192,132,252,0.5)] dark:hover:from-purple-900';
-      case 'thrift':
-        return 'border-teal-600 bg-white/95 text-teal-900 shadow-lg hover:bg-teal-50 dark:border-teal-400 dark:bg-gradient-to-r dark:from-teal-950/95 dark:to-emerald-950/95 dark:text-teal-100 dark:shadow-[0_6px_22px_rgba(45,212,191,0.45)] dark:hover:from-teal-900';
-      case 'sim':
-        return 'border-indigo-500 bg-white/95 text-indigo-900 shadow-lg hover:bg-indigo-50 dark:border-indigo-400 dark:bg-gradient-to-r dark:from-indigo-950/95 dark:to-cyan-950/95 dark:text-indigo-100 dark:shadow-[0_6px_22px_rgba(129,140,248,0.48)] dark:hover:from-indigo-900';
-      case 'service':
-        return 'border-amber-500 bg-white/95 text-amber-950 shadow-lg hover:bg-amber-50 dark:border-amber-400 dark:bg-gradient-to-r dark:from-amber-950/95 dark:to-orange-950/95 dark:text-amber-100 dark:shadow-[0_6px_22px_rgba(245,158,11,0.48)] dark:hover:from-amber-900';
-      case 'dark':
-        return 'border-slate-700 bg-slate-900 text-indigo-100 shadow-lg hover:bg-slate-800 dark:border-indigo-400 dark:bg-gradient-to-r dark:from-slate-950 dark:to-indigo-950 dark:text-indigo-100 dark:shadow-[0_6px_22px_rgba(99,102,241,0.52)]';
-      case 'music':
-        return 'border-rose-500 bg-white/95 text-rose-900 shadow-lg hover:bg-rose-50 dark:border-rose-400 dark:bg-gradient-to-r dark:from-rose-950/95 dark:to-pink-950/95 dark:text-rose-100 dark:shadow-[0_6px_22px_rgba(244,63,94,0.5)] dark:hover:from-rose-900';
-      case 'puppet':
-        return 'border-red-600 bg-white/95 text-red-900 shadow-lg hover:bg-red-50 dark:border-red-400 dark:bg-gradient-to-r dark:from-red-950/95 dark:to-amber-950/95 dark:text-red-100 dark:shadow-[0_6px_22px_rgba(239,68,68,0.5)] dark:hover:from-red-900';
-      case 'auditorium':
-        return 'border-violet-600 bg-white/95 text-violet-950 shadow-lg hover:bg-violet-50 dark:border-violet-400 dark:bg-gradient-to-r dark:from-violet-950/95 dark:to-purple-950/95 dark:text-violet-100 dark:shadow-[0_6px_22px_rgba(168,85,247,0.55)] dark:hover:from-violet-900';
-      case 'parking':
-        return 'border-sky-600 bg-white/95 text-sky-900 shadow-lg hover:bg-sky-50 dark:border-sky-400 dark:bg-gradient-to-r dark:from-sky-950/95 dark:to-slate-900/95 dark:text-sky-100 dark:shadow-[0_6px_22px_rgba(56,189,248,0.45)] dark:hover:from-sky-900';
-      default:
-        return 'border-amber-500 bg-white/95 text-amber-950 shadow-lg hover:bg-amber-50 dark:border-amber-300/85 dark:bg-slate-950/95 dark:text-amber-100 dark:hover:bg-slate-900';
+    if (routeMode === 'blue') {
+      return isSelected
+        ? 'border-blue-700 bg-blue-600 text-white ring-2 ring-blue-300 shadow-xl dark:border-blue-400 dark:bg-blue-600'
+        : 'border-blue-500 bg-white/95 text-blue-800 shadow-lg hover:bg-blue-50 dark:border-blue-400 dark:bg-blue-950/95 dark:text-blue-100';
     }
+    return isSelected
+      ? 'border-green-700 bg-green-600 text-white ring-2 ring-green-300 shadow-xl dark:border-green-400 dark:bg-green-600'
+      : 'border-green-600 bg-white/95 text-green-800 shadow-lg hover:bg-green-50 dark:border-green-400 dark:bg-green-950/95 dark:text-green-100';
   };
 
-  const getPointerStemColor = (accent: IdentifierAnchor['accent'], isSelected: boolean) => {
-    if (isSelected) return 'border-t-blue-600 dark:border-t-sky-300';
-    switch (accent) {
-      case 'food':
-        return 'border-t-orange-500 dark:border-t-orange-400';
-      case 'art':
-        return 'border-t-pink-500 dark:border-t-pink-400';
-      case 'show':
-        return 'border-t-purple-500 dark:border-t-purple-400';
-      case 'thrift':
-        return 'border-t-teal-600 dark:border-t-teal-400';
-      case 'sim':
-        return 'border-t-indigo-500 dark:border-t-indigo-400';
-      case 'service':
-        return 'border-t-amber-500 dark:border-t-amber-400';
-      case 'dark':
-        return 'border-t-slate-900 dark:border-t-indigo-400';
-      case 'music':
-        return 'border-t-rose-500 dark:border-t-rose-400';
-      case 'puppet':
-        return 'border-t-red-600 dark:border-t-red-400';
-      case 'auditorium':
-        return 'border-t-violet-600 dark:border-t-violet-400';
-      case 'parking':
-        return 'border-t-sky-600 dark:border-t-sky-400';
-      default:
-        return 'border-t-amber-500 dark:border-t-amber-300';
-    }
+  const getPointerStemColor = (_accent: IdentifierAnchor['accent'], _isSelected: boolean) => {
+    if (routeMode === 'red') return 'border-t-red-600 dark:border-t-red-400';
+    if (routeMode === 'blue') return 'border-t-blue-600 dark:border-t-blue-400';
+    return 'border-t-green-600 dark:border-t-green-400';
   };
 
   const renderAccentIcon = (accent: IdentifierAnchor['accent']) => {
