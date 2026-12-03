@@ -258,10 +258,16 @@ function CampusNavigatorApp() {
   }, [requestPreciseLocation]);
 
   const handleStopLocationSharing = useCallback(() => {
+    void fetch('/api/telemetry/leave', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: telemetrySessionId }),
+      keepalive: true,
+    }).catch(() => {});
     setLocationTrackingEnabled(false);
     setGeofenceInside(false);
     setRegistrationComplete(false);
-  }, []);
+  }, [telemetrySessionId]);
 
   const [theme, setTheme] = useState<CampusTheme>('day');
 
@@ -736,6 +742,12 @@ function CampusNavigatorApp() {
     } else if (prev && !curr) {
       setGeofenceEvent('left');
       headlineToSpeak = 'You have left the school.';
+      void fetch('/api/telemetry/leave', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: telemetrySessionId }),
+        keepalive: true,
+      }).catch(() => {});
     }
     prevOnCampusRef.current = curr;
 
@@ -743,7 +755,7 @@ function CampusNavigatorApp() {
       lastSpokenHeadlineRef.current = headlineToSpeak;
       speakText(headlineToSpeak);
     }
-  }, [activePage, geofenceInside]);
+  }, [activePage, geofenceInside, telemetrySessionId]);
 
   const heldAtScheduledDestination = Boolean(
     scheduleDecision.holdAfterArrival && arrivalHoldTargetId === scheduleDecision.targetPlaceId,
