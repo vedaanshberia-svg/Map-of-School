@@ -873,7 +873,9 @@ export function projectGpsToCampusWorld(
   return {
     local,
     onCampus,
-    distanceToCampusMeters: onCampus ? 0 : edgeDist,
+    // Keep true boundary distance even within the GPS tolerance band. Geofence
+    // hysteresis uses this value to avoid treating a near-edge outside fix as entry.
+    distanceToCampusMeters: insideExact ? 0 : edgeDist,
     bearingDeg,
   };
 }
