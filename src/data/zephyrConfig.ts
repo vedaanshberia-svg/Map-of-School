@@ -128,6 +128,5 @@ export const ZEPHYR_SCHEDULE_NOTES = {
 export const DEFAULT_ARRIVAL_REQUIREMENTS = {
   maximumReportedAccuracyMeters: 3,
   consecutiveReadings: 3,
-  destinationRadiusMeters: 8,
   maximumReadingAgeMs: 8_000,
 } as const;
