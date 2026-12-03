@@ -33,6 +33,7 @@ import type { ComputedCampusRoute } from '../utils/pathfinding';
 export interface GoogleCampusMapViewProps {
   apiKey: string;
   theme: CampusTheme;
+  routeMode?: 'green' | 'red' | 'blue';
   gpsPosition: LiveGpsPosition | null;
   gpsStatus: GeolocationStatus;
   onCampus: boolean;
@@ -42,31 +43,24 @@ export interface GoogleCampusMapViewProps {
   onSelectPlace: (placeId: string) => void;
 }
 
-const ACCENT_CLASSES: Record<CampusPlace['category'], string> = {
-  food: 'border-orange-500 bg-white/95 text-orange-900',
-  exhibit: 'border-pink-500 bg-white/95 text-pink-900',
-  show: 'border-purple-600 bg-white/95 text-purple-900',
-  service: 'border-teal-600 bg-white/95 text-teal-900',
-  building: 'border-amber-500 bg-white/95 text-amber-950',
-};
-
-function getPlaceBadgeStyle(place: CampusPlace, isSelected: boolean): string {
-  if (isSelected) {
-    return 'border-blue-600 bg-blue-600 text-white ring-2 ring-sky-300 shadow-xl';
+function getPlaceBadgeStyle(
+  _place: CampusPlace,
+  isSelected: boolean,
+  routeMode: 'green' | 'red' | 'blue',
+): string {
+  if (routeMode === 'red') {
+    return isSelected
+      ? 'border-red-700 bg-red-600 text-white ring-2 ring-red-300 shadow-xl'
+      : 'border-red-500 bg-white/95 text-red-800 shadow-lg';
   }
-  if (place.id === 'spot-thrift-store') {
-    return 'border-teal-600 bg-white/95 text-teal-900 shadow-lg';
+  if (routeMode === 'blue') {
+    return isSelected
+      ? 'border-blue-700 bg-blue-600 text-white ring-2 ring-blue-300 shadow-xl'
+      : 'border-blue-500 bg-white/95 text-blue-800 shadow-lg';
   }
-  if (place.id === 'spot-simulation' || place.id === 'spot-simulation-pathway') {
-    return 'border-indigo-500 bg-white/95 text-indigo-900 shadow-lg';
-  }
-  if (place.id === 'spot-live-music') {
-    return 'border-rose-500 bg-white/95 text-rose-900 shadow-lg';
-  }
-  if (place.id === 'spot-puppet-show') {
-    return 'border-red-600 bg-white/95 text-red-900 shadow-lg';
-  }
-  return `${ACCENT_CLASSES[place.category]} shadow-lg`;
+  return isSelected
+    ? 'border-green-700 bg-green-600 text-white ring-2 ring-green-300 shadow-xl'
+    : 'border-green-600 bg-white/95 text-green-800 shadow-lg';
 }
 
 function renderPlaceIcon(place: CampusPlace) {
@@ -314,6 +308,7 @@ const SatelliteVectorOverlays: React.FC<SatelliteOverlaysProps> = ({
 
 export const GoogleCampusMapView: React.FC<GoogleCampusMapViewProps> = ({
   apiKey,
+  routeMode = 'green',
   gpsPosition,
   gpsStatus,
   onCampus,
@@ -376,6 +371,7 @@ export const GoogleCampusMapView: React.FC<GoogleCampusMapViewProps> = ({
                     className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border-2 px-2.5 py-1 text-xs font-extrabold tracking-tight ${getPlaceBadgeStyle(
                       place,
                       isSelected,
+                      routeMode,
                     )}`}
                   >
                     {renderPlaceIcon(place)}
