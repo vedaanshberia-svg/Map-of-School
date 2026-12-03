@@ -39,6 +39,7 @@ export interface NavigationDecisionInput {
   groupId: ZephyrGroupId;
   nowMinutes: number;
   eventDateConfigured: boolean;
+  eventDateIsToday: boolean;
   onCampus: boolean;
   registrationComplete: boolean;
   completedPlaceIds?: readonly string[];
@@ -81,6 +82,7 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
     groupId,
     nowMinutes,
     eventDateConfigured,
+    eventDateIsToday,
     onCampus,
     registrationComplete,
     completedPlaceIds = [],
@@ -120,6 +122,15 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
       false,
       -1,
       true,
+    );
+  }
+  if (!eventDateIsToday) {
+    return decision(
+      'waiting-for-event',
+      null,
+      null,
+      'Waiting for the configured event date',
+      'Automatic timetable navigation activates only on the administrator-configured event date in Indian Standard Time.',
     );
   }
 
