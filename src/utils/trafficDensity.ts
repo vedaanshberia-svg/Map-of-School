@@ -142,7 +142,7 @@ export function classifySegmentTraffic(
   totalActiveVisitors: number,
   segmentLengthMeters: number,
 ): TrafficLevel {
-  if (visitorCount <= 0 || totalActiveVisitors <= 0) return 'blue';
+  if (visitorCount <= 0 || totalActiveVisitors < 15) return 'blue';
   const lengthShare = Math.min(0.12, Math.max(0.025, segmentLengthMeters / TOTAL_WALKWAY_LENGTH));
   const expectedOnSegment = totalActiveVisitors * lengthShare;
   const moderateThreshold = Math.max(3, Math.ceil(expectedOnSegment * 1.5));
