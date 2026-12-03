@@ -43,10 +43,11 @@ import type { CampusTheme } from './scene/buildCampusWorld';
 import {
   findShortestCampusPath,
   findUserCampusContext,
+  resolveTargetEntrances,
   type ComputedCampusRoute,
 } from './utils/pathfinding';
 import type { CampusTrafficSnapshot } from './utils/trafficDensity';
-import { ZEPHYR_GROUPS, groupIdFromPath, getDateInKolkata, getMinutesInKolkata } from './data/zephyrConfig';
+import { DEFAULT_ARRIVAL_REQUIREMENTS, ZEPHYR_GROUPS, groupIdFromPath, getDateInKolkata, getMinutesInKolkata } from './data/zephyrConfig';
 import { resolveZephyrNavigation } from './utils/zephyrSchedule';
 
 class CampusErrorBoundary extends React.Component<
@@ -217,7 +218,24 @@ const INITIAL_CHAT_MESSAGE: ChatMessage = {
 function CampusNavigatorApp() {
   const [activePage, setActivePage] = useState<'user' | 'admin'>(readPageFromLocation);
   const [routeMode, setRouteMode] = useState<'green' | 'red' | 'blue'>(readRouteModeFromLocation);
+  const activeGroupId = routeMode === 'red' ? 'B' : routeMode === 'blue' ? 'C' : 'A';
+  const activeGroup = ZEPHYR_GROUPS[activeGroupId];
   const [adminTraffic, setAdminTraffic] = useState<CampusTrafficSnapshot | null>(null);
+  const [clockNow, setClockNow] = useState(() => Date.now());
+  const [zephyrSettings, setZephyrSettings] = useState<{
+    eventDate: string | null;
+    groupBExplorationEndConfirmed: boolean;
+    groupCMimeAndDispersalResolution: 'mime-then-dispersal' | 'dispersal-only' | null;
+  }>({ eventDate: null, groupBExplorationEndConfirmed: false, groupCMimeAndDispersalResolution: null });
+  const [geofenceInside, setGeofenceInside] = useState(false);
+  const [registrationComplete, setRegistrationComplete] = useState(false);
+  const [completedPlaceIds, setCompletedPlaceIds] = useState<string[]>([]);
+  const [arrivalHoldTargetId, setArrivalHoldTargetId] = useState<string | null>(null);
+  const [adminAuthorized, setAdminAuthorized] = useState<boolean | null>(null);
+  const [adminAuthConfigured, setAdminAuthConfigured] = useState<boolean | null>(null);
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
+  const [adminGroupFilter, setAdminGroupFilter] = useState<'all' | 'A' | 'B' | 'C'>('all');
   const telemetrySessionId = useMemo(() => getOrCreateTelemetrySessionId(), []);
 
   const {
@@ -373,6 +391,8 @@ function CampusNavigatorApp() {
   const prevOnCampusRef = useRef<boolean | null>(null);
   const lastSpokenHeadlineRef = useRef<string | null>(null);
   const [geofenceEvent, setGeofenceEvent] = useState<'none' | 'entered' | 'left'>('none');
+  const geofenceSamplesRef = useRef({ inside: false, enterCount: 0, exitCount: 0, lastTimestamp: 0 });
+  const arrivalSamplesRef = useRef({ targetId: '', count: 0, lastTimestamp: 0 });
 
   // User View Only: send live anonymous GPS heartbeat when on campus
   useEffect(() => {
@@ -929,8 +949,6 @@ function CampusNavigatorApp() {
   const campusMapRedUrl = `${originUrl}/group-b`;
   const campusMapBlueUrl = `${originUrl}/group-c`;
   const adminTrafficFullUrl = `${originUrl}/admin-traffic`;
-  const activeGroupId = routeMode === 'red' ? 'B' : routeMode === 'blue' ? 'C' : 'A';
-  const activeGroup = ZEPHYR_GROUPS[activeGroupId];
 
   return (
     <main
