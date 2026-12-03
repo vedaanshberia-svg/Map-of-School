@@ -401,9 +401,12 @@ function CampusNavigatorApp() {
     event.preventDefault();
     setAdminSettingsMessage(null);
     const toMinutes = (value: string): number | null => {
-      const match = /^(\\d{2}):(\\d{2})$/.exec(value);
-      if (!match) return null;
-      return Number(match[1]) * 60 + Number(match[2]);
+      const [hourText, minuteText, extra] = value.split(':');
+      if (extra !== undefined || hourText === undefined || minuteText === undefined) return null;
+      const hour = Number(hourText);
+      const minute = Number(minuteText);
+      if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+      return hour * 60 + minute;
     };
     const payload = {
       eventDate: adminSettingsDraft.eventDate || null,
