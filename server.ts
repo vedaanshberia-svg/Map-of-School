@@ -183,7 +183,7 @@ interface TrafficZoneSetting {
 
 function environmentZephyrSettings(): ZephyrAdminSettings {
   return {
-    event_date: /^\\d{4}-\\d{2}-\\d{2}$/.test(process.env.ZEPHYR_EVENT_DATE || '')
+    event_date: /^\d{4}-\d{2}-\d{2}$/.test(process.env.ZEPHYR_EVENT_DATE || '')
       ? process.env.ZEPHYR_EVENT_DATE as string
       : null,
     group_b_exploration_end_confirmed: process.env.ZEPHYR_GROUP_B_NOON_END_CONFIRMED === 'true',
@@ -537,7 +537,7 @@ app.post('/api/admin/settings', requireAdmin, async (req, res) => {
     ? null : Number(body.arrivalRadiusMeters);
 
   const validDate = eventDate === null ||
-    (typeof eventDate === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(eventDate) &&
+    (typeof eventDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(eventDate) &&
       Number.isFinite(Date.parse(eventDate + 'T00:00:00Z')));
   const validGroupBMime = groupBMimeEnd === null ||
     (Number.isInteger(groupBMimeEnd) && groupBMimeEnd >= 730 && groupBMimeEnd <= 745);
