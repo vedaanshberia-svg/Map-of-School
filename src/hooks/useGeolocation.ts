@@ -43,7 +43,7 @@ const HIGH_PRECISION_WATCH_OPTIONS: PositionOptions = {
   maximumAge: 0,
 };
 
-export function useGeolocation(): UseGeolocationReturn {
+export function useGeolocation(enabled = true): UseGeolocationReturn {
   const [status, setStatus] = useState<GeolocationStatus>('idle');
   // Never seed the map with a fictional coordinate. A pointer appears only after a real fix.
   const [position, setPosition] = useState<LiveGpsPosition | null>(null);
@@ -208,20 +208,38 @@ export function useGeolocation(): UseGeolocationReturn {
       void orientationApi.requestPermission().catch(() => undefined);
     }
 
-    navigator.geolocation.getCurrentPosition(
-      applyGpsFix,
-      handleGpsError,
-      HIGH_PRECISION_WATCH_OPTIONS,
-    );
-
     if (watchIdRef.current === null) {
+      // One high-accuracy one-shot + continuous watch, initiated by the parent action.
       startedRef.current = false;
       startWatchOnce();
+    } else {
+      navigator.geolocation.getCurrentPosition(
+        applyGpsFix,
+        handleGpsError,
+        HIGH_PRECISION_WATCH_OPTIONS,
+      );
     }
   }, [applyGpsFix, handleGpsError, startWatchOnce, tryNetworkFallback]);
 
   useEffect(() => {
-    startWatchOnce();
+    if (!enabled) {
+      clearExistingWatch();
+      return;
+    }
+
+    const startWhenVisible = () => {
+      if (document.visibilityState !== 'hidden') startWatchOnce();
+    };
+    startWhenVisible();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        clearExistingWatch();
+      } else {
+        startWatchOnce();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const handleOrientation = (ev: Event) => {
       const event = ev as CompassDeviceOrientationEvent;
@@ -253,13 +271,14 @@ export function useGeolocation(): UseGeolocationReturn {
     }
 
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       clearExistingWatch();
       if (typeof window !== 'undefined') {
         window.removeEventListener('deviceorientationabsolute', handleOrientation, true);
         window.removeEventListener('deviceorientation', handleOrientation, true);
       }
     };
-  }, [applyGpsFix, clearExistingWatch, startWatchOnce]);
+  }, [enabled, applyGpsFix, clearExistingWatch, startWatchOnce]);
 
   return {
     status,
