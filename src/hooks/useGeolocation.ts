@@ -135,7 +135,7 @@ export function useGeolocation(): UseGeolocationReturn {
         lat: pos.coords.latitude,
         lng: pos.coords.longitude,
         accuracy: reportedAccuracy,
-        heading: compassHeadingRef.current ?? nativeHeading,
+        heading: nativeHeading ?? compassHeadingRef.current,
         speed: reportedSpeed,
         timestamp: pos.timestamp || now,
       };
