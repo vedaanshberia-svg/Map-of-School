@@ -213,7 +213,10 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
       }
     } else {
       if (groupCMimeEndMinutes === null || groupCMimeEndMinutes === undefined) {
-        return decision('going-to-show', 'spot-ensemble', 'Mime Show', 'Proceed to Mime Show', 'The Mime Show is scheduled for 3:50 PM. Its ending time is not configured; remain at the show and do not switch to dispersal automatically.', true);
+        if (nowMinutes < minute(15, 50)) {
+          return decision('going-to-show', 'spot-ensemble', 'Mime Show', 'Proceed to Mime Show', 'The Mime Show is scheduled for 3:50 PM. Its ending time is not configured; automatic dispersal will remain blocked.', true);
+        }
+        return decision('at-show', 'spot-ensemble', 'Mime Show', 'Mime Show · end time needs confirmation', 'Remain at the Mime Show. The administrator must configure its end time before automatic dispersal can begin.', true, -1, true);
       }
       if (groupCMimeEndMinutes < minute(15, 50) || groupCMimeEndMinutes > minute(16, 0)) {
         return decision('schedule-review-required', null, null, 'Invalid Group C show end time', 'The Group C Mime Show end time must be between 3:50 PM and 4:00 PM. Dispersal navigation is blocked.', false, -1, true);
