@@ -10,7 +10,13 @@ create table if not exists public.zephyr_admin_settings (
   group_c_mime_end_minutes smallint,
   destination_arrival_radius_meters numeric(6,2)
     check (destination_arrival_radius_meters between 1 and 100),
+  group_b_registration_x double precision,
+  group_b_registration_z double precision,
   updated_at timestamptz not null default now(),
+  check (
+    (group_b_registration_x is null and group_b_registration_z is null) or
+    (group_b_registration_x is not null and group_b_registration_z is not null)
+  ),
   check (group_b_mime_end_minutes is null or group_b_mime_end_minutes between 730 and 745),
   check (group_c_mime_end_minutes is null or group_c_mime_end_minutes between 950 and 955)
 );
