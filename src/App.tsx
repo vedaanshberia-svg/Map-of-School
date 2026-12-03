@@ -2027,7 +2027,16 @@ function CampusNavigatorApp() {
                   GPS destination arrival radius (metres)
                   <input type="number" min="1" max="100" step="0.5" value={adminSettingsDraft.arrivalRadiusMeters} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, arrivalRadiusMeters: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" placeholder="Not configured" />
                 </label>
+                <label className="block text-[10px] font-semibold">
+                  Group B registration marker · map X (metres)
+                  <input type="number" step="0.1" value={adminSettingsDraft.groupBRegistrationLocalX} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupBRegistrationLocalX: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                </label>
+                <label className="block text-[10px] font-semibold">
+                  Group B registration marker · map Z (metres)
+                  <input type="number" step="0.1" value={adminSettingsDraft.groupBRegistrationLocalZ} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupBRegistrationLocalZ: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                </label>
               </div>
+              <p className="text-[10px] text-slate-500 dark:text-indigo-200">The Group B marker is constrained to the existing walkway edges connected to the Simulation-pathway point; it cannot be moved into the Simulation area or onto another campus surface.</p>
               <p className="text-[10px] leading-relaxed text-slate-500 dark:text-indigo-200">
                 Group B exploration remains blocked until noon is confirmed. Group B and Group C dispersal remain blocked until any required Mime Show end time is configured. Arrival requires a fresh GPS fix with reported accuracy of 3 m or better plus the configured radius.
               </p>
