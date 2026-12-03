@@ -232,6 +232,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
     if (!world) return;
     world.setPointMarkersVisible(mode !== 'admin');
     if (mode === 'admin') {
+      world.setCampusPathways(null);
       world.setNavigationRoutes([]);
       world.setTrafficSegments(
         (trafficSegments ?? []).map((seg) => ({
@@ -248,6 +249,11 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
 
     world.setTrafficSegments([]);
     world.setTrafficZones([]);
+    const overviewPathwayColor =
+      routeModeRef.current === 'red' ? '#FCA5A5'
+        : routeModeRef.current === 'blue' ? '#93C5FD'
+          : '#86EFAC';
+    world.setCampusPathways(overviewPathwayColor);
     // User view keeps navigation pathways strictly in the assigned group colour
     const routePalette: Array<{ color: string; halo: string }> =
       routeModeRef.current === 'red'
