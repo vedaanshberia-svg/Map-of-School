@@ -68,24 +68,40 @@ test('proportional density scales cleanly for 5,000 active visitors with clear y
 
 test('classifySegmentTraffic enforces exact 4-color proportions for 100, 3600, 6000, and 10000 active visitors', () => {
   assert.equal(classifySegmentTraffic(50, 100, 20), 'red', '50 out of 100 people in one place must be red');
-  assert.equal(classifySegmentTraffic(25, 100, 20), 'brown', '25 out of 100 people in one place must be brown');
+  assert.equal(classifySegmentTraffic(25, 100, 20), 'yellow', 'moderate concentration must be yellow');
   assert.equal(classifySegmentTraffic(14, 100, 20), 'yellow', '14 out of 100 people in one place must be yellow');
 
   assert.equal(classifySegmentTraffic(50, 3600, 20), 'blue', '50 out of 3,600 people must remain blue');
   assert.equal(classifySegmentTraffic(140, 3600, 20), 'yellow');
-  assert.equal(classifySegmentTraffic(200, 3600, 20), 'brown');
+  assert.equal(classifySegmentTraffic(200, 3600, 20), 'red');
   assert.equal(classifySegmentTraffic(280, 3600, 20), 'red');
 
   assert.equal(classifySegmentTraffic(50, 6000, 20), 'blue', '50 out of 6,000 people must remain blue');
   assert.equal(classifySegmentTraffic(230, 6000, 20), 'yellow');
-  assert.equal(classifySegmentTraffic(320, 6000, 20), 'brown');
+  assert.equal(classifySegmentTraffic(320, 6000, 20), 'red');
   assert.equal(classifySegmentTraffic(450, 6000, 20), 'red');
 
   assert.equal(classifySegmentTraffic(0, 10000, 20), 'blue');
   assert.equal(classifySegmentTraffic(150, 10000, 20), 'blue');
   assert.equal(classifySegmentTraffic(380, 10000, 20), 'yellow');
-  assert.equal(classifySegmentTraffic(520, 10000, 20), 'brown');
+  assert.equal(classifySegmentTraffic(520, 10000, 20), 'red');
   assert.equal(classifySegmentTraffic(750, 10000, 20), 'red');
+});
+
+test('group filters produce isolated anonymous counts and zone classifications', () => {
+  const now = 1_700_000_000_000;
+  const point = WALK_NODES.gate.latLng;
+  const samples: VisitorTelemetrySample[] = [
+    { sessionId: 'a1', groupId: 'A', lat: point.lat, lng: point.lng, accuracy: 2, updatedAt: now },
+    { sessionId: 'b1', groupId: 'B', lat: point.lat, lng: point.lng, accuracy: 2, updatedAt: now },
+    { sessionId: 'c1', groupId: 'C', lat: point.lat, lng: point.lng, accuracy: 2, updatedAt: now },
+  ];
+  const groupB = computeCampusTrafficDensity(samples, now, 45_000, 'B');
+  assert.equal(groupB.totalActiveVisitors, 1);
+  assert.deepEqual(groupB.groupCounts, { A: 0, B: 1, C: 0 });
+  assert.equal(groupB.groupFilter, 'B');
+  assert.ok(groupB.zones.length > 0);
+  assert.ok(groupB.zones.every((zone) => zone.configuredCapacity === null && zone.occupancyPercentage === null));
 });
 
 test('stale or off-campus samples are excluded from active traffic counts', () => {
@@ -107,7 +123,6 @@ test('stale or off-campus samples are excluded from active traffic counts', () =
   const snapshot = computeCampusTrafficDensity(samples, now);
   assert.equal(snapshot.totalActiveVisitors, 0);
   assert.equal(snapshot.levelCounts.red, 0);
-  assert.equal(snapshot.levelCounts.brown, 0);
   assert.equal(snapshot.levelCounts.yellow, 0);
   assert.ok(snapshot.segments.every((s) => s.level === 'blue'));
 });
