@@ -4247,7 +4247,7 @@ export function buildCampusWorld(
 
   const accDiscMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#22c55e',
+      color: beaconNeonColor,
       transparent: true,
       opacity: 0.20,
       depthWrite: false,
@@ -4260,7 +4260,7 @@ export function buildCampusWorld(
 
   const accRingMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#4ade80',
+      color: beaconMintColor,
       transparent: true,
       opacity: 0.95,
       depthWrite: false,
@@ -4273,7 +4273,7 @@ export function buildCampusWorld(
 
   const pulseWaveMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#4ade80',
+      color: beaconPulseColor,
       transparent: true,
       opacity: 0.90,
       depthWrite: false,
@@ -4286,13 +4286,13 @@ export function buildCampusWorld(
 
   const isBlueBeacon = initialRouteMode === 'blue';
   const isRedBeacon = initialRouteMode === 'red';
-  const beaconNeonColor = isBlueBeacon ? '#2563eb' : isRedBeacon ? '#ef4444' : '#22c55e';
-  const beaconNeonEmissive = isBlueBeacon ? '#1d4ed8' : isRedBeacon ? '#dc2626' : '#22c55e';
-  const beaconMintColor = isBlueBeacon ? '#38bdf8' : isRedBeacon ? '#fca5a5' : '#86efac';
-  const beaconMintEmissive = isBlueBeacon ? '#0284c7' : isRedBeacon ? '#b91c1c' : '#4ade80';
+  const beaconNeonColor = isBlueBeacon ? '#2563EB' : isRedBeacon ? '#DC2626' : '#16A34A';
+  const beaconNeonEmissive = isBlueBeacon ? '#1D4ED8' : isRedBeacon ? '#B91C1C' : '#15803D';
+  const beaconMintColor = isBlueBeacon ? '#93C5FD' : isRedBeacon ? '#FCA5A5' : '#86EFAC';
+  const beaconMintEmissive = isBlueBeacon ? '#2563EB' : isRedBeacon ? '#DC2626' : '#16A34A';
   const beaconContrastColor = isBlueBeacon ? '#030712' : isRedBeacon ? '#450a0a' : '#052e16';
-  const beaconBeamColor = isBlueBeacon ? '#2563eb' : isRedBeacon ? '#ef4444' : '#22c55e';
-  const beaconPulseColor = isBlueBeacon ? '#60a5fa' : isRedBeacon ? '#f87171' : '#4ade80';
+  const beaconBeamColor = isBlueBeacon ? '#2563EB' : isRedBeacon ? '#DC2626' : '#16A34A';
+  const beaconPulseColor = isBlueBeacon ? '#93C5FD' : isRedBeacon ? '#FCA5A5' : '#86EFAC';
 
   const neonGreenMat = trackMat(
     new THREE.MeshStandardMaterial({
