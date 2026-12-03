@@ -1,4 +1,5 @@
 import {
+  CAMPUS_BUILDINGS,
   CAMPUS_PLACES,
   CAMPUS_ZONES,
   latLngToLocal,
@@ -59,7 +60,9 @@ export interface CampusTrafficSnapshot {
     configuredCapacity: number | null;
     occupancyPercentage: number | null;
     trafficLevel: TrafficLevel;
-    classificationSource: 'relative-density';
+    classificationSource: 'relative-density' | 'configured-capacity';
+    moderateThresholdPercent: number;
+    highThresholdPercent: number;
     updatedAt: number;
   }>;
   updatedAt: number;
@@ -117,14 +120,23 @@ function polygonArea(points: LocalPoint[]): number {
   return Math.abs(twiceArea) / 2;
 }
 
-const INDEXED_ZONES = CAMPUS_ZONES
-  .map((zone) => ({
+const INDEXED_ZONES = [
+  ...CAMPUS_ZONES.map((zone) => ({
     id: zone.id,
     name: zone.name,
     polygon: zone.polygonLocal,
     area: Math.max(1, polygonArea(zone.polygonLocal)),
-  }))
-  .sort((a, b) => a.area - b.area);
+  })),
+  ...CAMPUS_BUILDINGS.flatMap((building) => {
+    const polygon = building.polygonsLocal[0];
+    return polygon && polygon.length >= 3 ? [{
+      id: 'building-' + building.id,
+      name: building.name,
+      polygon,
+      area: Math.max(1, polygonArea(polygon)),
+    }] : [];
+  }),
+].sort((a, b) => a.area - b.area);
 
 /**
  * Classifies campus walkway density into exactly three discrete levels:
@@ -231,6 +243,8 @@ export function computeCampusTrafficDensity(
       occupancyPercentage: null,
       trafficLevel,
       classificationSource: 'relative-density' as const,
+      moderateThresholdPercent: 60,
+      highThresholdPercent: 85,
       updatedAt: now,
     };
   });
