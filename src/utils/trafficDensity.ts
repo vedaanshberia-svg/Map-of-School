@@ -125,17 +125,9 @@ const INDEXED_ZONES = CAMPUS_ZONES
   .sort((a, b) => a.area - b.area);
 
 /**
- * Classifies a walkway / campus area proportionally into 4 traffic colors:
- *   - 'blue':   Clear / low concentration
- *   - 'yellow': Moderate gathering
- *   - 'brown':  Dense / high crowd
- *   - 'red':    Heavy crowd hotspot
- *
- * Proportional examples guaranteed:
- *   - 5 total visitors -> all 'blue'
- *   - 100 total visitors with 50 in one area -> 'red'
- *   - 3,600 or 6,000 total visitors with 50 in one area -> 'blue' (tiny fraction of crowd)
- *   - 3,600+ / 10,000+ visitors -> scales proportionally by active visitor population N
+ * Classifies campus walkway density into exactly three discrete levels:
+ * blue (low), yellow (moderate), or red (high / congested).
+ * The thresholds account for walkway length and the total active-device count.
  */
 export function classifySegmentTraffic(
   visitorCount: number,
