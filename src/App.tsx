@@ -34,12 +34,13 @@ import {
 import { Campus3DCanvas } from './components/Campus3DCanvas';
 import {
   CAMPUS_PLACES,
+  CAMPUS_ZONES,
   WALK_NODES,
   projectGpsToCampusWorld,
   type CampusPlace,
 } from './data/campusGeometry';
 import { useGeolocation } from './hooks/useGeolocation';
-import type { CampusTheme } from './scene/buildCampusWorld';
+import type { CampusTheme, TrafficZoneSpec } from './scene/buildCampusWorld';
 import {
   findShortestCampusPath,
   findUserCampusContext,
@@ -238,6 +239,7 @@ function CampusNavigatorApp() {
   const [adminPassword, setAdminPassword] = useState('');
   const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
   const [adminGroupFilter, setAdminGroupFilter] = useState<'all' | 'A' | 'B' | 'C'>('all');
+  const [adminSelectedZoneId, setAdminSelectedZoneId] = useState<string | null>(null);
   const telemetrySessionId = useMemo(() => getOrCreateTelemetrySessionId(), []);
 
   const {
@@ -711,6 +713,13 @@ function CampusNavigatorApp() {
   const activeRoutes: ComputedCampusRoute[] = useMemo(() => {
     return activeRoute ? [activeRoute] : [];
   }, [activeRoute]);
+
+  const adminTrafficZones: TrafficZoneSpec[] = useMemo(() => {
+    return (adminTraffic?.zones ?? []).flatMap((zone) => {
+      const geometry = CAMPUS_ZONES.find((item) => item.id === zone.zoneId);
+      return geometry ? [{ id: zone.zoneId, points: geometry.polygonLocal, level: zone.trafficLevel }] : [];
+    });
+  }, [adminTraffic]);
 
   const selectedPlaceIds = useMemo(
     () => (selectedPlaceId ? [selectedPlaceId] : []),
@@ -1186,6 +1195,7 @@ function CampusNavigatorApp() {
         activeRoute={isAdmin ? null : activeRoute}
         activeRoutes={isAdmin ? [] : activeRoutes}
         trafficSegments={isAdmin ? adminTraffic?.segments ?? [] : []}
+        trafficZones={isAdmin ? adminTrafficZones : []}
         selectedPlaceId={isAdmin ? null : selectedPlaceId}
         selectedPlaceIds={isAdmin ? [] : selectedPlaceIds}
         introActive={!isAdmin && introPhase === 'visible'}
