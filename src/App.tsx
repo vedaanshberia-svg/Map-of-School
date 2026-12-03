@@ -309,7 +309,9 @@ function CampusNavigatorApp() {
         targetUrl = '/group-a';
       }
       if (window.location.pathname !== targetUrl) {
-        window.history.pushState({}, '', targetUrl);
+        // Each parent URL boots the map with its own group-specific route and
+        // GPS pointer materials; a full navigation prevents stale group colours.
+        window.location.assign(targetUrl);
       }
     }
   }, []);
