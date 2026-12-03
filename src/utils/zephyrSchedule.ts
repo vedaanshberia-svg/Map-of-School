@@ -1,0 +1,218 @@
+import {
+  ZEPHYR_GROUPS,
+  ZEPHYR_SCHEDULE_NOTES,
+  type ZephyrGroupId,
+} from '../data/zephyrConfig';
+
+export type NavigationPhase =
+  | 'event-date-not-configured'
+  | 'outside-campus'
+  | 'registration'
+  | 'waiting-for-event'
+  | 'going-to-show'
+  | 'at-show'
+  | 'exploration'
+  | 'waiting-for-next-event'
+  | 'dispersal'
+  | 'schedule-review-required'
+  | 'event-complete';
+
+export interface ScheduleResolution {
+  groupBExplorationEndConfirmed?: boolean;
+  groupCMimeAndDispersal?: 'mime-then-dispersal' | 'dispersal-only' | null;
+}
+
+export interface NavigationDecision {
+  phase: NavigationPhase;
+  targetPlaceId: string | null;
+  destinationName: string | null;
+  headline: string;
+  detail: string;
+  holdAfterArrival: boolean;
+  explorationIndex: number;
+  scheduleBlocked: boolean;
+}
+
+export interface NavigationDecisionInput {
+  groupId: ZephyrGroupId;
+  nowMinutes: number;
+  eventDateConfigured: boolean;
+  onCampus: boolean;
+  registrationComplete: boolean;
+  completedPlaceIds?: readonly string[];
+  groupBExplorationEndConfirmed?: boolean;
+  groupCMimeAndDispersal?: 'mime-then-dispersal' | 'dispersal-only' | null;
+}
+
+const minute = (hour: number, value: number) => hour * 60 + value;
+
+function decision(
+  phase: NavigationPhase,
+  targetPlaceId: string | null,
+  destinationName: string | null,
+  headline: string,
+  detail: string,
+  holdAfterArrival = false,
+  explorationIndex = -1,
+  scheduleBlocked = false,
+): NavigationDecision {
+  return {
+    phase,
+    targetPlaceId,
+    destinationName,
+    headline,
+    detail,
+    holdAfterArrival,
+    explorationIndex,
+    scheduleBlocked,
+  };
+}
+
+/**
+ * One deterministic schedule/navigation state resolver shared by all group URLs.
+ * "Navigation starts" is distinct from "show starts", and arrival never completes an event.
+ */
+export function resolveZephyrNavigation(input: NavigationDecisionInput): NavigationDecision {
+  const {
+    groupId,
+    nowMinutes,
+    eventDateConfigured,
+    onCampus,
+    registrationComplete,
+    completedPlaceIds = [],
+    groupBExplorationEndConfirmed = ZEPHYR_SCHEDULE_NOTES.groupBExplorationEnd.confirmed,
+    groupCMimeAndDispersal = ZEPHYR_SCHEDULE_NOTES.groupCMimeAndDispersal.resolution,
+  } = input;
+  const group = ZEPHYR_GROUPS[groupId];
+  const completed = new Set(completedPlaceIds);
+
+  if (!eventDateConfigured) {
+    return decision(
+      'event-date-not-configured',
+      null,
+      null,
+      'Event date not configured',
+      'The administrator must set the official Zephyr event date before time-based automatic navigation can run.',
+      false,
+      -1,
+      true,
+    );
+  }
+  if (!onCampus) {
+    return decision(
+      'outside-campus',
+      null,
+      null,
+      'Campus overview',
+      'The complete campus map remains available. Registration navigation activates after reliable campus entry is detected.',
+    );
+  }
+  if (!registrationComplete) {
+    return decision(
+      'registration',
+      group.registrationPlaceId,
+      group.registrationName,
+      'Proceed to registration',
+      `You are on campus. Follow the ${group.label} route to ${group.registrationName}.`,
+    );
+  }
+
+  const explore = (start: number, end: number): NavigationDecision | null => {
+    if (nowMinutes < start || nowMinutes >= end) return null;
+    const index = group.explorationPlaceIds.findIndex((id) => !completed.has(id));
+    if (index < 0) {
+      return decision(
+        'waiting-for-next-event',
+        null,
+        null,
+        'Explorations complete',
+        'Your group has completed its configured exploration sequence. Wait for the next scheduled event.',
+      );
+    }
+    const target = group.explorationPlaceIds[index];
+    return decision(
+      'exploration',
+      target,
+      target,
+      `Exploration ${index + 1} of ${group.explorationPlaceIds.length}`,
+      `Continue to the next ${group.label} exploration stop. Reaching this stop advances only the exploration sequence; it does not change the official event timetable.`,
+      false,
+      index,
+    );
+  };
+
+  if (groupId === 'A') {
+    if (nowMinutes >= minute(9, 25) && nowMinutes < minute(9, 40)) {
+      return decision('going-to-show', 'spot-ensemble', 'Mime Show', 'Proceed to Mime Show', 'The Mime Show begins at 9:30 AM. On arrival, remain at the show until its scheduled end at 9:40 AM.', true);
+    }
+    const exploreNow = explore(minute(9, 40), minute(11, 10));
+    if (exploreNow) return exploreNow;
+    if (nowMinutes >= minute(11, 15) && nowMinutes < minute(12, 0)) {
+      return decision('going-to-show', 'spot-stageshow', 'Stage Show · Auditorium', 'Proceed to Stage Show', 'The Stage Show begins at 11:20 AM. Reaching the auditorium does not end the show; remain there until 12:00 PM.', true);
+    }
+    if (nowMinutes >= minute(9, 40) && nowMinutes < minute(11, 15)) {
+      return decision('waiting-for-next-event', null, null, 'Await the next event', 'The exploration window has closed. Stage Show navigation activates at 11:15 AM.');
+    }
+    if (nowMinutes >= minute(12, 5) && nowMinutes < minute(12, 15)) {
+      return decision('dispersal', 'spot-parking', 'Dispersal Area / Main Gate', 'Proceed to dispersal', 'Follow the campus route to the designated dispersal area.', true);
+    }
+    if (nowMinutes >= minute(12, 15)) {
+      return decision('event-complete', null, null, 'Group A programme complete', 'The configured Group A programme has ended.');
+    }
+    return decision('waiting-for-event', null, null, 'Waiting for scheduled programme', 'The next scheduled Group A navigation begins at 9:25 AM.');
+  }
+
+  if (groupId === 'B') {
+    if (nowMinutes >= minute(9, 40) && nowMinutes < minute(10, 30)) {
+      return decision('going-to-show', 'spot-stageshow', 'Stage Show · Auditorium', 'Proceed to Stage Show', 'The Stage Show begins at 9:45 AM. Stay at the auditorium until 10:30 AM.', true);
+    }
+    const exploreNow = explore(minute(10, 30), minute(12, 0));
+    if (exploreNow) return exploreNow;
+    if (nowMinutes >= minute(12, 0) && !groupBExplorationEndConfirmed) {
+      return decision('schedule-review-required', null, null, 'Administrator confirmation required', ZEPHYR_SCHEDULE_NOTES.groupBExplorationEnd.message, false, -1, true);
+    }
+    if (nowMinutes >= minute(12, 5) && nowMinutes < minute(12, 20)) {
+      return decision('going-to-show', 'spot-ensemble', 'Mime Show', 'Proceed to Mime Show', 'The Mime Show starts at 12:10 PM. Its end time has not been supplied; dispersal remains scheduled from 12:20 PM.', true);
+    }
+    if (nowMinutes >= minute(12, 20) && nowMinutes < minute(12, 30)) {
+      return decision('dispersal', 'spot-parking', 'Dispersal Area / Main Gate', 'Proceed to dispersal', 'Follow the campus route to the designated dispersal area.', true);
+    }
+    if (nowMinutes >= minute(12, 30)) {
+      return decision('event-complete', null, null, 'Group B programme complete', 'The configured Group B programme has ended.');
+    }
+    return decision('waiting-for-event', null, null, 'Waiting for scheduled programme', 'Stage Show navigation activates at 9:40 AM.');
+  }
+
+  if (nowMinutes >= minute(13, 25) && nowMinutes < minute(14, 15)) {
+    return decision('going-to-show', 'spot-stageshow', 'Stage Show · Auditorium', 'Proceed to Stage Show', 'The Stage Show begins at 1:30 PM. Stay at the auditorium until 2:15 PM.', true);
+  }
+  const exploreNow = explore(minute(14, 15), minute(15, 45));
+  if (exploreNow) return exploreNow;
+  if (nowMinutes >= minute(15, 45)) {
+    if (!groupCMimeAndDispersal) {
+      return decision('schedule-review-required', null, null, 'Administrator confirmation required', ZEPHYR_SCHEDULE_NOTES.groupCMimeAndDispersal.message, false, -1, true);
+    }
+    if (groupCMimeAndDispersal === 'mime-then-dispersal' && nowMinutes < minute(15, 50)) {
+      return decision('going-to-show', 'spot-ensemble', 'Mime Show', 'Proceed to Mime Show', 'The Mime Show is scheduled for 3:50 PM. Administrator resolution is set to show first, then dispersal.', true);
+    }
+    if (nowMinutes >= minute(15, 50) && nowMinutes < minute(16, 0)) {
+      return decision('dispersal', 'spot-parking', 'Dispersal Area / Main Gate', 'Proceed to dispersal', 'Follow the campus route to the designated dispersal area.', true);
+    }
+    if (nowMinutes >= minute(16, 0)) {
+      return decision('event-complete', null, null, 'Group C programme complete', 'The configured Group C programme has ended.');
+    }
+    return decision('waiting-for-next-event', null, null, 'Await dispersal', 'The configured Mime Show / dispersal programme has ended.');
+  }
+  return decision('waiting-for-event', null, null, 'Waiting for scheduled programme', 'Stage Show navigation activates at 1:25 PM.');
+}
+
+export function getNavigationDecisionForTests(
+  input: NavigationDecisionInput,
+  resolution?: ScheduleResolution,
+): NavigationDecision {
+  return resolveZephyrNavigation({
+    ...input,
+    groupBExplorationEndConfirmed: resolution?.groupBExplorationEndConfirmed,
+    groupCMimeAndDispersal: resolution?.groupCMimeAndDispersal,
+  });
+}
