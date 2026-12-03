@@ -71,6 +71,16 @@ test('Group B stage and exploration transitions are exact, and noon typo blocks 
     ...base, groupId: 'B', nowMinutes: 725, groupBExplorationEndConfirmed: true,
   });
   assert.equal(confirmed.targetPlaceId, 'spot-ensemble');
+  const missingMimeEnd = resolveZephyrNavigation({
+    ...base, groupId: 'B', nowMinutes: 12 * 60 + 20, groupBExplorationEndConfirmed: true,
+  });
+  assert.equal(missingMimeEnd.phase, 'schedule-review-required');
+  const configuredMimeEnd = resolveZephyrNavigation({
+    ...base, groupId: 'B', nowMinutes: 12 * 60 + 25,
+    groupBExplorationEndConfirmed: true,
+    groupBMimeEndMinutes: 12 * 60 + 25,
+  });
+  assert.equal(configuredMimeEnd.targetPlaceId, 'spot-parking');
 });
 
 test('Group C timetable conflict is never silently resolved', () => {
@@ -85,10 +95,23 @@ test('Group C timetable conflict is never silently resolved', () => {
     ...base, groupId: 'C', nowMinutes: 945, groupCMimeAndDispersal: 'mime-then-dispersal',
   });
   assert.equal(resolved.targetPlaceId, 'spot-ensemble');
-  const dispersal = resolveZephyrNavigation({
+  const beforeConfiguredEnd = resolveZephyrNavigation({
     ...base, groupId: 'C', nowMinutes: 950, groupCMimeAndDispersal: 'mime-then-dispersal',
   });
-  assert.equal(dispersal.targetPlaceId, 'spot-parking');
+  assert.equal(beforeConfiguredEnd.targetPlaceId, 'spot-ensemble');
+  assert.equal(beforeConfiguredEnd.phase, 'going-to-show');
+
+  const atConfiguredEnd = resolveZephyrNavigation({
+    ...base, groupId: 'C', nowMinutes: 955,
+    groupCMimeAndDispersal: 'mime-then-dispersal',
+    groupCMimeEndMinutes: 955,
+  });
+  assert.equal(atConfiguredEnd.targetPlaceId, 'spot-parking');
+
+  const dispersalOnly = resolveZephyrNavigation({
+    ...base, groupId: 'C', nowMinutes: 945, groupCMimeAndDispersal: 'dispersal-only',
+  });
+  assert.equal(dispersalOnly.targetPlaceId, 'spot-parking');
 });
 
 test('event date and geofence are required before navigation can activate', () => {
