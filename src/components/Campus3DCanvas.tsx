@@ -20,12 +20,17 @@ import {
   Sparkles,
   Utensils,
 } from 'lucide-react';
-import { latLngToLocal, type CampusGpsProjection } from '../data/campusGeometry';
+import { latLngToLocal, type CampusGpsProjection, type LocalPoint } from '../data/campusGeometry';
 import type { GeolocationStatus, LiveGpsPosition } from '../hooks/useGeolocation';
-import { buildCampusWorld, type CampusTheme, type IdentifierAnchor } from '../scene/buildCampusWorld';
+import {
+  buildCampusWorld,
+  type CampusTheme,
+  type IdentifierAnchor,
+  type TrafficZoneSpec,
+} from '../scene/buildCampusWorld';
 import { createCampusTextures } from '../scene/campusTextures';
 import type { ComputedCampusRoute } from '../utils/pathfinding';
-import type { EdgeTrafficSummary } from '../utils/trafficDensity';
+import type { CampusZoneTrafficSummary, EdgeTrafficSummary } from '../utils/trafficDensity';
 
 export interface Campus3DCanvasProps {
   mode?: 'user' | 'admin';
@@ -37,13 +42,19 @@ export interface Campus3DCanvasProps {
   viewAngle: 'perspective' | 'overhead';
   activeRoute: ComputedCampusRoute | null;
   activeRoutes?: ComputedCampusRoute[];
+  networkEdges?: Array<{ from: LocalPoint; to: LocalPoint }>;
+  showNetworkOverlay?: boolean;
   trafficSegments?: EdgeTrafficSummary[];
+  trafficZones?: CampusZoneTrafficSummary[];
+  selectedZoneId?: string | null;
+  redRegistrationLocal?: LocalPoint | null;
   selectedPlaceId: string | null;
   selectedPlaceIds?: string[];
   introActive?: boolean;
   recenterTrigger?: number;
   onSceneReady?: () => void;
   onSelectPlace: (placeId: string) => void;
+  onSelectZone?: (zoneId: string) => void;
   onUserAdjustCamera?: () => void;
 }
 
@@ -81,13 +92,19 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
   viewAngle,
   activeRoute,
   activeRoutes,
+  networkEdges,
+  showNetworkOverlay = false,
   trafficSegments,
+  trafficZones,
+  selectedZoneId,
+  redRegistrationLocal,
   selectedPlaceId,
   selectedPlaceIds,
   introActive = false,
   recenterTrigger = 0,
   onSceneReady,
   onSelectPlace,
+  onSelectZone,
   onUserAdjustCamera,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -100,6 +117,9 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
 
   const onSelectPlaceRef = useRef(onSelectPlace);
   onSelectPlaceRef.current = onSelectPlace;
+
+  const onSelectZoneRef = useRef(onSelectZone);
+  onSelectZoneRef.current = onSelectZone;
 
   const onSceneReadyRef = useRef(onSceneReady);
   onSceneReadyRef.current = onSceneReady;
@@ -228,9 +248,24 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
   useEffect(() => {
     const world = worldHandleRef.current;
     if (!world) return;
+    world.setRouteMode(routeMode);
+    if (redRegistrationLocal) {
+      world.setRedRegistrationLocal(redRegistrationLocal);
+    }
     world.setPointMarkersVisible(mode !== 'admin');
+
     if (mode === 'admin') {
       world.setNavigationRoutes([]);
+      world.setWalkwayNetwork([], false, routeMode);
+      const zoneSpecs: TrafficZoneSpec[] = (trafficZones ?? []).map((z) => ({
+        zoneId: z.zoneId,
+        name: z.name,
+        boundsLocal: z.boundsLocal,
+        centerLocal: z.centerLocal,
+        level: z.level,
+        selected: selectedZoneId === z.zoneId,
+      }));
+      world.setTrafficZones(zoneSpecs);
       world.setTrafficSegments(
         (trafficSegments ?? []).map((seg) => ({
           from: seg.fromLocal,
@@ -243,14 +278,17 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
       return;
     }
 
+    world.setTrafficZones([]);
     world.setTrafficSegments([]);
-    // User view keeps navigation pathways strictly in high-visibility green tones
-    const routePalette: Array<{ color: string; halo: string }> = [
-      { color: '#22c55e', halo: '#86efac' },
-      { color: '#16a34a', halo: '#4ade80' },
-      { color: '#15803d', halo: '#86efac' },
-      { color: '#4ade80', halo: '#bbf7d0' },
-    ];
+    world.setWalkwayNetwork(networkEdges ?? [], showNetworkOverlay, routeMode);
+
+    const groupColors =
+      routeMode === 'red'
+        ? { color: '#ef4444', halo: '#fca5a5' }
+        : routeMode === 'blue'
+          ? { color: '#2563eb', halo: '#93c5fd' }
+          : { color: '#22c55e', halo: '#86efac' };
+
     const resolvedRoutes =
       activeRoutes && activeRoutes.length > 0
         ? activeRoutes
@@ -259,21 +297,50 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
           : [];
     if (resolvedRoutes.length === 0) {
       world.setNavigationRoutes([]);
+      projectIdentifiersRef.current?.();
       renderImmediateRef.current?.();
       return;
     }
     world.setNavigationRoutes(
       resolvedRoutes
         .filter((r) => r.campusPathLatLng.length >= 2)
-        .map((r, idx) => ({
-          points: r.campusPathLatLng.map(latLngToLocal),
-          targetLocal: latLngToLocal(r.entranceLatLng),
-          colorHex: resolvedRoutes.length > 1 ? routePalette[idx % routePalette.length].color : undefined,
-          haloHex: resolvedRoutes.length > 1 ? routePalette[idx % routePalette.length].halo : undefined,
-        })),
+        .map((r) => {
+          const campusPts = r.campusPathLatLng.map(latLngToLocal);
+          if (r.isOffCampus && r.approachPathLatLng.length === 2) {
+            const rawStart = latLngToLocal(r.approachPathLatLng[0]);
+            const gatePt = latLngToLocal(r.approachPathLatLng[1]);
+            const dx = rawStart.x - gatePt.x;
+            const dz = rawStart.z - gatePt.z;
+            const dist = Math.hypot(dx, dz);
+            const capped =
+              dist > 220 && dist > 1e-6
+                ? { x: gatePt.x + (dx / dist) * 220, z: gatePt.z + (dz / dist) * 220 }
+                : rawStart;
+            campusPts.unshift(capped);
+          }
+          return {
+            points: campusPts,
+            targetLocal: latLngToLocal(r.entranceLatLng),
+            colorHex: groupColors.color,
+            haloHex: groupColors.halo,
+          };
+        }),
     );
+    projectIdentifiersRef.current?.();
     renderImmediateRef.current?.();
-  }, [mode, trafficSegments, activeRoute, activeRoutes, sceneReady]);
+  }, [
+    mode,
+    routeMode,
+    redRegistrationLocal,
+    trafficSegments,
+    trafficZones,
+    selectedZoneId,
+    networkEdges,
+    showNetworkOverlay,
+    activeRoute,
+    activeRoutes,
+    sceneReady,
+  ]);
 
   useEffect(() => {
     projectIdentifiersRef.current?.();
@@ -329,6 +396,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
     const camera = new THREE.PerspectiveCamera(45, width / height, 2.0, 4200);
 
     const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
+    const textures = createCampusTextures(maxAnisotropy);
     const world = buildCampusWorld(
       scene,
       textures,
@@ -475,14 +543,35 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
       return null;
     };
 
+    const getHitZoneId = (clientX: number, clientY: number): string | null => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return null;
+      _ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      _raycaster.setFromCamera(_ndc, camera);
+      const hits = _raycaster.intersectObjects(world.zoneClickables, true);
+      for (const hit of hits) {
+        const zid = hit.object.userData?.zoneId;
+        if (typeof zid === 'string' && zid.length > 0) return zid;
+      }
+      return null;
+    };
+
     const handlePointerDown = (e: PointerEvent) => {
       pointerDownPos = { x: e.clientX, y: e.clientY };
     };
 
     const handlePointerUp = (e: PointerEvent) => {
-      if (e.button !== 0 || modeRef.current === 'admin') return;
+      if (e.button !== 0) return;
       const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
       if (moved > 6) return;
+      if (modeRef.current === 'admin') {
+        const zoneId = getHitZoneId(e.clientX, e.clientY);
+        if (zoneId) {
+          onSelectZoneRef.current?.(zoneId);
+        }
+        return;
+      }
       const placeId = getHitPlaceId(e.clientX, e.clientY);
       if (placeId) {
         onSelectPlaceRef.current(placeId);
@@ -490,13 +579,14 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
     };
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (modeRef.current === 'admin') {
-        renderer.domElement.style.cursor = 'grab';
-        return;
-      }
       const now = performance.now();
       if (now - lastHoverAt < 90) return;
       lastHoverAt = now;
+      if (modeRef.current === 'admin') {
+        const zoneId = getHitZoneId(e.clientX, e.clientY);
+        renderer.domElement.style.cursor = zoneId ? 'pointer' : 'grab';
+        return;
+      }
       const placeId = getHitPlaceId(e.clientX, e.clientY);
       renderer.domElement.style.cursor = placeId ? 'pointer' : 'grab';
     };
@@ -633,7 +723,9 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
       for (const anchor of world.identifierAnchors) {
         const el = labelRefs.current[anchor.id];
         if (!el) continue;
-        if (hidePointBadges) {
+        const hiddenForMode =
+          anchor.visibleForRouteModes && !anchor.visibleForRouteModes.includes(routeModeRef.current);
+        if (hidePointBadges || hiddenForMode) {
           el.style.opacity = '0';
           el.style.pointerEvents = 'none';
           continue;
@@ -931,7 +1023,13 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
 
   const getBadgeStyle = (accent: IdentifierAnchor['accent'], isSelected: boolean) => {
     if (isSelected) {
-      return 'border-blue-600 bg-blue-600 text-white ring-2 ring-sky-300/90 shadow-[0_6px_18px_rgba(37,99,235,0.4)] dark:border-sky-300 dark:shadow-[0_0_18px_rgba(56,189,248,0.65)]';
+      if (routeMode === 'red') {
+        return 'border-red-600 bg-red-600 text-white ring-2 ring-rose-300/90 shadow-[0_6px_18px_rgba(220,38,38,0.45)] dark:border-rose-300';
+      }
+      if (routeMode === 'blue') {
+        return 'border-blue-600 bg-blue-600 text-white ring-2 ring-sky-300/90 shadow-[0_6px_18px_rgba(37,99,235,0.45)] dark:border-sky-300';
+      }
+      return 'border-green-600 bg-green-600 text-white ring-2 ring-emerald-300/90 shadow-[0_6px_18px_rgba(22,163,74,0.45)] dark:border-emerald-300';
     }
     switch (accent) {
       case 'food':
@@ -962,7 +1060,11 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
   };
 
   const getPointerStemColor = (accent: IdentifierAnchor['accent'], isSelected: boolean) => {
-    if (isSelected) return 'border-t-blue-600 dark:border-t-sky-300';
+    if (isSelected) {
+      if (routeMode === 'red') return 'border-t-red-600 dark:border-t-rose-300';
+      if (routeMode === 'blue') return 'border-t-blue-600 dark:border-t-sky-300';
+      return 'border-t-green-600 dark:border-t-emerald-300';
+    }
     switch (accent) {
       case 'food':
         return 'border-t-orange-500 dark:border-t-orange-400';
@@ -1032,6 +1134,9 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
         {mode !== 'admin' &&
           identifierList.map((anchor) => {
             if (!anchor.label) return null;
+            if (anchor.visibleForRouteModes && !anchor.visibleForRouteModes.includes(routeMode)) {
+              return null;
+            }
             const targetPlaceId = anchor.placeId ?? anchor.id;
             const isSelected =
               selectedPlaceId === targetPlaceId ||

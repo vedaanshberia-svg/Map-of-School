@@ -226,7 +226,8 @@ const RAW_NODES: Record<string, { label: string; local: LocalPoint }> = {
   gsBC: { label: 'Wet Forest Garden Walkway', local: pxToLocal(1095, 542) },
   Cent: { label: 'Dark Room Wing Junction', local: pxToLocal(935, 542) },
   darkRoomEnt: { label: 'Dark Room Gate Path', local: pxToLocal(935, 592) },
-  newDrop: { label: 'Auditorium Wing East Turn', local: pxToLocal(674, 542) },
+  newDrop: { label: 'Stage Show Wing East Turn', local: pxToLocal(674, 542) },
+  regRed: { label: 'Registration Desk (Red Route Walkway)', local: pxToLocal(560, 542) },
   oldRightAve: { label: 'Old Block East Avenue', local: pxToLocal(532, 542) },
   simPathway: { label: 'Simulation Area (Old–New Block Path)', local: pxToLocal(480, 542) },
   oldFrontAve: { label: 'Old Block Front Exit Avenue', local: pxToLocal(405, 542) },
@@ -238,12 +239,13 @@ const RAW_NODES: Record<string, { label: string; local: LocalPoint }> = {
   Afront: { label: 'Old Block Front Exit', local: pxToLocal(405, 485) },
   Ayard: { label: 'Food Truck Buses', local: pxToLocal(215, 290) },
 
-  // Auditorium Wing Corridor & South Dispersal Bay
-  newCorner: { label: 'Auditorium East Pathway', local: pxToLocal(674, 665) },
-  Gent: { label: 'Auditorium Entrance', local: pxToLocal(654, 665) },
+  // Stage Show Wing Corridor & South Dispersal Bay
+  newCorner: { label: 'Stage Show East Pathway', local: pxToLocal(674, 665) },
+  Gent: { label: 'Stage Show Entrance', local: pxToLocal(654, 665) },
   southCorner: { label: 'Dispersal Area Left-Turn', local: pxToLocal(674, 760) },
   s2: { label: 'Dispersal Area Bay', local: pxToLocal(935, 760) },
   s1: { label: 'Dispersal Area East', local: pxToLocal(1365, 760) },
+  pitchSE: { label: 'Mime Show SE Corner', local: pxToLocal(1832, 760) },
 };
 
 export const WALK_NODES: Record<string, WalkNode> = Object.fromEntries(
@@ -281,7 +283,8 @@ export const WALK_EDGES: Array<[string, string]> = [
   ['gsBC', 'Cent'],
   ['Cent', 'darkRoomEnt'],
   ['Cent', 'newDrop'],
-  ['newDrop', 'oldRightAve'],
+  ['newDrop', 'regRed'],
+  ['regRed', 'oldRightAve'],
   ['oldRightAve', 'simPathway'],
   ['simPathway', 'oldFrontAve'],
 
@@ -317,7 +320,7 @@ export const WALK_EDGES: Array<[string, string]> = [
   ['thriftEast', 'liveMusicMid'],
   ['cementE', 'Cent'],
 
-  // South Dispersal Bay Driveway & Direct Exit to Main Gate
+  // South Dispersal Bay Driveway & Football Field South Perimeter Exit to Main Gate
   ['newDrop', 'newCorner'],
   ['newCorner', 'Gent'],
   ['newCorner', 'southCorner'],
@@ -325,15 +328,18 @@ export const WALK_EDGES: Array<[string, string]> = [
   ['s2', 's1'],
   ['s1', 'pitchSW'],
   ['pitchSW', 'pitchW'],
-  ['s1', 'fc'],
+  ['pitchSW', 'pitchSE'],
+  ['pitchSE', 'pitchE'],
 ];
 
 // Food Stalls one-way flow: enter from side (Aent -> Ain), front dais (Ain -> puppetStage), exit from front (puppetStage -> Afront -> oldFrontAve)
+// Dispersal bay exit one-way toward Football Field south perimeter (s1 -> pitchSW) so pedestrian walks do not traverse car dispersal bay
 export const BLOCKED_WALK_DIRECTIONS = new Set<string>([
   'oldFrontAve->Afront',
   'Afront->puppetStage',
   'puppetStage->Ain',
   'Ain->Aent',
+  'pitchSW->s1',
 ]);
 
 // Straight, axis-aligned buildings:
@@ -450,12 +456,12 @@ export const CAMPUS_BUILDINGS: CampusBuilding[] = [
   },
   {
     id: 'G',
-    name: 'Stage Show (Auditorium Wing)',
+    name: 'Stage Show Hall',
     shortName: 'Stage Show',
     floors: 4,
     category: 'academic',
     description:
-      '4-storey Auditorium Wing housing the Zephyr 2026 Stage Show performance hall, entered across the southern promenade.',
+      '4-storey performance hall housing the Zephyr 2026 Stage Show, entered across the southern promenade.',
     facilities: ['Stage Show', 'Main Stage Hall', 'Performance Hall'],
     entranceNodeIds: ['Gent'],
     entranceGateLocal: pxToLocal(658, 665),
@@ -737,11 +743,11 @@ export const CAMPUS_PLACES: CampusPlace[] = [
     name: 'Registration Desk',
     category: 'service',
     buildingId: 'Y',
-    buildingName: 'Yoga Pavilion',
+    buildingName: 'Yoga Pavilion (Group A & Group C)',
     floor: 'Check-In & Info Pavilion',
     description:
-      'Zephyr 2026 Registration Desk at the Yoga Pavilion where every visitor checks in to record attendance and launch guided navigation.',
-    keywords: ['registration', 'desk', 'yoga', 'pavilion', 'check-in', 'entry', 'pass'],
+      'Zephyr 2026 Registration Desk at the Yoga Pavilion for Group A (Green) and Group C (Blue) check-in.',
+    keywords: ['registration', 'desk', 'yoga', 'pavilion', 'check-in', 'entry', 'pass', 'group a', 'group c'],
     entranceNodeId: 'postFieldSouth',
     local: REGISTRATION_DESK_LOCAL,
     latLng: localToLatLng(REGISTRATION_DESK_LOCAL),
@@ -764,53 +770,53 @@ export const CAMPUS_PLACES: CampusPlace[] = [
     name: 'Stage Show',
     category: 'show',
     buildingId: 'G',
-    buildingName: 'Stage Show (Auditorium Wing)',
+    buildingName: 'Stage Show Hall (East Wing)',
     floor: 'Main Stage Hall',
     description:
-      'Zephyr 2026 Stage Show performance hall entered from the east doorway across the southern promenade.',
-    keywords: ['stage show', 'show', 'auditorium', 'main hall', 'performance'],
+      'Zephyr 2026 Stage Show hall entered from the east doorway across the southern promenade.',
+    keywords: ['stage show', 'show', 'main hall', 'performance', 'auditorium'],
     entranceNodeId: 'Gent',
     local: AUDITORIUM_LOCAL,
     latLng: localToLatLng(AUDITORIUM_LOCAL),
   },
   {
-    id: 'spot-auditorium',
-    name: 'Stage Show',
-    category: 'show',
-    buildingId: 'G',
-    buildingName: 'Stage Show (Auditorium Wing)',
-    floor: 'Main Stage Hall',
-    description:
-      'Zephyr 2026 Stage Show performance hall entered from the east doorway across the southern promenade.',
-    keywords: ['stage show', 'show', 'auditorium', 'main hall', 'performance'],
-    entranceNodeId: 'Gent',
-    local: AUDITORIUM_LOCAL,
-    latLng: localToLatLng(AUDITORIUM_LOCAL),
-  },
-  {
-    id: 'spot-registration-desk-blue',
-    name: 'Registration Desk',
+    id: 'spot-registration-desk-red',
+    name: 'Red Registration Desk',
     category: 'service',
     buildingId: 'G',
-    buildingName: 'Central Pathway (Stage Show – Dark Room)',
-    floor: 'Check-In Pavilion',
+    buildingName: 'Old–New Pathway (Simulation Front)',
+    floor: 'Check-In Pavilion (Group B)',
     description:
-      'Zephyr 2026 Blue Route Registration Desk on the pathway between Stage Show and Dark Room.',
-    keywords: ['registration', 'desk', 'blue', 'check-in', 'entry'],
-    entranceNodeId: 'newDrop',
-    local: pxToLocal(674, 542),
-    latLng: localToLatLng(pxToLocal(674, 542)),
+      'Zephyr 2026 Group B (Red) Registration Desk on the walkable Old–New Block pathway directly in front of the Simulation Area.',
+    keywords: ['registration', 'desk', 'red', 'group b', 'check-in', 'entry', 'simulation'],
+    entranceNodeId: 'regRed',
+    local: WALK_NODES.regRed.local,
+    latLng: localToLatLng(WALK_NODES.regRed.local),
+  },
+  {
+    id: 'spot-dispersal-east',
+    name: 'Dispersal Area',
+    category: 'service',
+    buildingId: 'forecourt',
+    buildingName: 'Main Gate Entry & Dispersal Forecourt',
+    floor: 'East Gate Exit (Group A & C)',
+    description:
+      'Main Gate Dispersal Area for Group A (Green) and Group C (Blue), located at the campus entrance beside the Football Field.',
+    keywords: ['dispersal', 'dispersal area', 'exit', 'main gate', 'green', 'blue'],
+    entranceNodeId: 'fc',
+    local: WALK_NODES.fc.local,
+    latLng: WALK_NODES.fc.latLng,
   },
   {
     id: 'spot-parking',
-    name: 'Dispersal Area',
+    name: 'Red Entry & Dispersal',
     category: 'service',
     buildingId: 'parking',
-    buildingName: 'South Dispersal Area',
-    floor: 'Open Dispersal Bay',
+    buildingName: 'South Driveway (Group B Entry)',
+    floor: 'South Entry & Dispersal Bay',
     description:
-      'Clear open-air campus dispersal bay along the south driveway in front of Block C and Block D (zero parked cars).',
-    keywords: ['dispersal', 'dispersal area', 'exit', 'pickup', 'parking', 'south driveway'],
+      'Group B (Red) campus entry and dispersal bay along the south driveway in front of Block C and Block D.',
+    keywords: ['red entry', 'dispersal', 'dispersal area', 'exit', 'pickup', 'parking', 'south driveway'],
     entranceNodeId: 's2',
     local: PARKING_LOCAL,
     latLng: localToLatLng(PARKING_LOCAL),

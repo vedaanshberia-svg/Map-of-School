@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   Bot,
   Check,
-  CheckCircle2,
   ChevronDown,
   Clock,
   Compass,
@@ -31,21 +30,48 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { AdminDashboardOverlay, type AdminAuthState } from './components/AdminDashboardOverlay';
 import { Campus3DCanvas } from './components/Campus3DCanvas';
+import { GuidedItineraryPanel } from './components/GuidedItineraryPanel';
 import {
+  ART_GALLERY_GARDEN_LOCAL,
   CAMPUS_PLACES,
   WALK_NODES,
   projectGpsToCampusWorld,
   type CampusPlace,
+  type LocalPoint,
 } from './data/campusGeometry';
 import { useGeolocation } from './hooks/useGeolocation';
 import type { CampusTheme } from './scene/buildCampusWorld';
 import {
+  PLACE_DISPLAY_NAMES,
+  computeGroupGuidedNavigation,
+  createDefaultAdminConfig,
+  getIstClockParts,
+  type AdminCampusConfig,
+  type ScheduleConflictFlag,
+} from './utils/itinerary';
+import {
+  GROUP_THEMES,
+  computeLocalDistanceMeters,
+  evaluateArrivalStrict,
+  resolveAppRouteFromPathname,
+  snapToWalkwayWithHysteresis,
+  updateGeofenceHysteresis,
+  type ArrivalEvaluationResult,
+  type GeofenceHysteresisState,
+  type GroupId,
+} from './utils/navigationEngine';
+import {
   findShortestCampusPath,
   findUserCampusContext,
+  getCampusWalkwayNetworkSegments,
   type ComputedCampusRoute,
 } from './utils/pathfinding';
-import type { CampusTrafficSnapshot } from './utils/trafficDensity';
+import type {
+  AdminTrafficGroupFilter,
+  CampusTrafficSnapshot,
+} from './utils/trafficDensity';
 
 class CampusErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -100,17 +126,45 @@ function getOrCreateTelemetrySessionId(): string {
   }
 }
 
-function readPageFromLocation(): 'user' | 'admin' {
-  if (typeof window === 'undefined') return 'user';
-  return window.location.pathname.toLowerCase().startsWith('/admin') ? 'admin' : 'user';
+function readRouteFromLocation() {
+  if (typeof window === 'undefined') {
+    return { page: 'user' as const, groupId: 'A' as const, routeMode: 'green' as const };
+  }
+  return resolveAppRouteFromPathname(window.location.pathname);
 }
 
-function readRouteModeFromLocation(): 'green' | 'red' | 'blue' {
-  if (typeof window === 'undefined') return 'green';
-  const path = window.location.pathname.toLowerCase();
-  if (path.includes('-red')) return 'red';
-  if (path.includes('-blue')) return 'blue';
-  return 'green';
+interface StoredGroupProgress {
+  registered: boolean;
+  arrivedPlaceIds: string[];
+}
+
+function loadGroupProgress(dateIso: string, groupId: GroupId): StoredGroupProgress {
+  if (typeof window === 'undefined') return { registered: false, arrivedPlaceIds: [] };
+  try {
+    const raw = window.localStorage.getItem(`zephyr_progress_v1_${dateIso}_${groupId}`);
+    if (!raw) return { registered: false, arrivedPlaceIds: [] };
+    const parsed = JSON.parse(raw) as Partial<StoredGroupProgress>;
+    return {
+      registered: Boolean(parsed.registered),
+      arrivedPlaceIds: Array.isArray(parsed.arrivedPlaceIds)
+        ? parsed.arrivedPlaceIds.filter((x): x is string => typeof x === 'string')
+        : [],
+    };
+  } catch {
+    return { registered: false, arrivedPlaceIds: [] };
+  }
+}
+
+function saveGroupProgress(dateIso: string, groupId: GroupId, progress: StoredGroupProgress): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      `zephyr_progress_v1_${dateIso}_${groupId}`,
+      JSON.stringify(progress),
+    );
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 function speakText(message: string, onEnd?: () => void) {
@@ -215,10 +269,40 @@ const INITIAL_CHAT_MESSAGE: ChatMessage = {
 };
 
 function CampusNavigatorApp() {
-  const [activePage, setActivePage] = useState<'user' | 'admin'>(readPageFromLocation);
-  const [routeMode, setRouteMode] = useState<'green' | 'red' | 'blue'>(readRouteModeFromLocation);
+  const initialRoute = useMemo(() => readRouteFromLocation(), []);
+  const [activePage, setActivePage] = useState<'user' | 'admin'>(initialRoute.page);
+  const [groupId, setGroupId] = useState<GroupId>(initialRoute.groupId);
+  const routeMode = GROUP_THEMES[groupId].routeMode;
+  const groupTheme = GROUP_THEMES[groupId];
+
+  // Protected Admin state (Bearer token stored exclusively in memory)
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminAuthState, setAdminAuthState] = useState<AdminAuthState>({
+    mode: 'unclaimed',
+    configured: false,
+    authenticated: false,
+  });
+  const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
+  const [adminAuthBusy, setAdminAuthBusy] = useState(false);
   const [adminTraffic, setAdminTraffic] = useState<CampusTrafficSnapshot | null>(null);
+  const [adminGroupFilter, setAdminGroupFilter] = useState<AdminTrafficGroupFilter>('all');
+  const [selectedAdminZoneId, setSelectedAdminZoneId] = useState<string | null>(null);
+
+  // Live server schedule & zone config + IST clock
+  const [istClock, setIstClock] = useState(() => getIstClockParts());
+  const [adminConfig, setAdminConfig] = useState<AdminCampusConfig>(() =>
+    createDefaultAdminConfig(),
+  );
+  const [scheduleConflicts, setScheduleConflicts] = useState<ScheduleConflictFlag[]>([]);
+
+  // Per-group parent arrival progression persisted per IST date & group
+  const [groupProgress, setGroupProgress] = useState<StoredGroupProgress>(() =>
+    loadGroupProgress(getIstClockParts().dateIso, initialRoute.groupId),
+  );
+  const [latestArrivalEval, setLatestArrivalEval] = useState<ArrivalEvaluationResult | null>(null);
+
   const telemetrySessionId = useMemo(() => getOrCreateTelemetrySessionId(), []);
+  const walkwayNetworkSegments = useMemo(() => getCampusWalkwayNetworkSegments(), []);
 
   const {
     status: gpsStatus,
@@ -264,7 +348,7 @@ function CampusNavigatorApp() {
   const [openCampusPrompt, setOpenCampusPrompt] = useState<'confirm' | 'links' | null>(null);
   const [copiedLinkKey, setCopiedLinkKey] = useState<'user' | 'admin' | 'red' | 'blue' | null>(null);
 
-  const navigateToPage = useCallback((page: 'user' | 'admin', mode: 'green' | 'red' | 'blue' = 'green') => {
+  const navigateToPage = useCallback((page: 'user' | 'admin', targetGroup: GroupId = 'A') => {
     setActivePage(page);
     setSearchFocused(false);
     setPathDropdownOpen(false);
@@ -273,17 +357,11 @@ function CampusNavigatorApp() {
       setAdminTraffic(null);
       setAiOpen(false);
     } else {
-      setRouteMode(mode);
+      setGroupId(targetGroup);
+      setManualSelectedPlaceId(null);
     }
     if (typeof window !== 'undefined') {
-      let targetUrl = '/campus-map';
-      if (page === 'admin') {
-        targetUrl = '/admin';
-      } else if (mode === 'red') {
-        targetUrl = '/campus-map-red';
-      } else if (mode === 'blue') {
-        targetUrl = '/campus-map-blue';
-      }
+      const targetUrl = page === 'admin' ? '/admin-traffic' : GROUP_THEMES[targetGroup].canonicalPath;
       if (window.location.pathname !== targetUrl) {
         window.history.pushState({}, '', targetUrl);
       }
@@ -306,11 +384,59 @@ function CampusNavigatorApp() {
 
   useEffect(() => {
     const handlePopState = () => {
-      setActivePage(readPageFromLocation());
-      setRouteMode(readRouteModeFromLocation());
+      const resolved = resolveAppRouteFromPathname(window.location.pathname);
+      setActivePage(resolved.page);
+      setGroupId(resolved.groupId);
+      setManualSelectedPlaceId(null);
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Keep IST clock synced in real time (1s tick, updating state whenever minute or date rolls over)
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const next = getIstClockParts();
+      setIstClock((prev) =>
+        prev.minutesSinceMidnight === next.minutesSinceMidnight && prev.dateIso === next.dateIso
+          ? prev
+          : next,
+      );
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Sync per-group saved progress when switching group or date rollover
+  useEffect(() => {
+    setGroupProgress(loadGroupProgress(istClock.dateIso, groupId));
+    setLatestArrivalEval(null);
+  }, [istClock.dateIso, groupId]);
+
+  // Fetch public schedule config & conflict status on mount and periodically
+  useEffect(() => {
+    let cancelled = false;
+    const fetchConfig = async () => {
+      try {
+        const res = await fetch('/api/schedule-config', { cache: 'no-store' });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          config?: AdminCampusConfig;
+          conflicts?: ScheduleConflictFlag[];
+        };
+        if (data.config && !cancelled) setAdminConfig(data.config);
+        if (data.conflicts && !cancelled) setScheduleConflicts(data.conflicts);
+      } catch {
+        // ignore transient network errors
+      }
+    };
+    void fetchConfig();
+    const timer = window.setInterval(() => {
+      void fetchConfig();
+    }, 25000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -358,9 +484,45 @@ function CampusNavigatorApp() {
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, []);
 
+  const geofenceHysteresisRef = useRef<GeofenceHysteresisState | null>(null);
+  const walkwayEdgeRef = useRef<string | null>(null);
+  const arrivalStreakRef = useRef<{
+    targetId: string | null;
+    count: number;
+    lastTimestamp: number;
+  }>({ targetId: null, count: 0, lastTimestamp: 0 });
+
   const gpsProjection = useMemo(() => {
     if (!gpsPosition) return null;
-    return projectGpsToCampusWorld(gpsPosition.lat, gpsPosition.lng, gpsPosition.accuracy);
+    const raw = projectGpsToCampusWorld(gpsPosition.lat, gpsPosition.lng, gpsPosition.accuracy);
+    const nextGeo = updateGeofenceHysteresis(
+      geofenceHysteresisRef.current,
+      raw,
+      gpsPosition.rawAccuracy,
+      gpsPosition.source,
+    );
+    geofenceHysteresisRef.current = nextGeo;
+
+    if (!nextGeo.onCampus) {
+      walkwayEdgeRef.current = null;
+      return {
+        ...raw,
+        onCampus: false,
+      };
+    }
+
+    const snapped = snapToWalkwayWithHysteresis(
+      raw.local,
+      gpsPosition.accuracy,
+      walkwayEdgeRef.current,
+    );
+    walkwayEdgeRef.current = snapped.edgeId;
+
+    return {
+      ...raw,
+      local: snapped.displayLocal,
+      onCampus: true,
+    };
   }, [gpsPosition]);
 
   const userCampusContext = useMemo(() => {
@@ -368,13 +530,149 @@ function CampusNavigatorApp() {
     return findUserCampusContext(gpsProjection.local);
   }, [gpsProjection]);
 
+  const atDispersalArea = useMemo(() => {
+    if (!gpsProjection?.onCampus) return false;
+    if (routeMode === 'red') {
+      return computeLocalDistanceMeters(gpsProjection.local, WALK_NODES.s2.local) <= 18;
+    }
+    return (
+      computeLocalDistanceMeters(gpsProjection.local, WALK_NODES.fc.local) <= 16 ||
+      computeLocalDistanceMeters(gpsProjection.local, WALK_NODES.gate.local) <= 16
+    );
+  }, [gpsProjection, routeMode]);
+
+  // Core IST Timed Guided Navigation Engine for Active Group (A = Green, B = Red, C = Blue)
+  const guidedNav = useMemo(() => {
+    return computeGroupGuidedNavigation({
+      groupId,
+      nowMinutes: istClock.minutesSinceMidnight,
+      nowDateIst: istClock.dateIso,
+      registered: groupProgress.registered,
+      arrivedPlaceIds: groupProgress.arrivedPlaceIds,
+      config: adminConfig,
+      atDispersalArea,
+    });
+  }, [groupId, istClock, groupProgress, adminConfig, atDispersalArea]);
+
   const prevOnCampusRef = useRef<boolean | null>(null);
   const lastSpokenHeadlineRef = useRef<string | null>(null);
   const [geofenceEvent, setGeofenceEvent] = useState<'none' | 'entered' | 'left'>('none');
 
-  // User View Only: send live anonymous GPS heartbeat when on campus
+  // Strict <=3m GPS Arrival Gating + Consecutive Reading Check (No fake GPS or QR bypass)
   useEffect(() => {
-    if (activePage !== 'user' || !gpsPosition || !gpsProjection?.onCampus) return;
+    if (activePage !== 'user' || !gpsPosition || !gpsProjection?.onCampus) {
+      setLatestArrivalEval(null);
+      return;
+    }
+    const targetId = guidedNav.targetPlaceId;
+    if (!targetId) {
+      setLatestArrivalEval(null);
+      return;
+    }
+    if (gpsPosition.timestamp === arrivalStreakRef.current.lastTimestamp) {
+      return;
+    }
+
+    const candidateCoords: LocalPoint[] = [];
+    if (targetId === 'gate' || targetId === 'spot-dispersal-east') {
+      candidateCoords.push(WALK_NODES.fc.local, WALK_NODES.gate.local);
+    } else if (targetId === 'spot-parking') {
+      candidateCoords.push(WALK_NODES.s2.local);
+      const parkPlace = CAMPUS_PLACES.find((p) => p.id === 'spot-parking');
+      if (parkPlace) candidateCoords.push(parkPlace.local);
+    } else if (targetId === 'spot-registration-desk-red') {
+      candidateCoords.push(adminConfig.redRegistrationLocal);
+    } else {
+      const place = CAMPUS_PLACES.find((p) => p.id === targetId);
+      if (place) {
+        candidateCoords.push(place.local);
+        const entranceNode = WALK_NODES[place.entranceNodeId];
+        if (entranceNode) candidateCoords.push(entranceNode.local);
+      }
+      if (targetId === 'spot-art-gallery') {
+        candidateCoords.push(ART_GALLERY_GARDEN_LOCAL);
+      }
+      if (targetId === 'spot-simulation') {
+        const simPath = CAMPUS_PLACES.find((p) => p.id === 'spot-simulation-pathway');
+        if (simPath) {
+          candidateCoords.push(simPath.local);
+          const simPathEntrance = WALK_NODES[simPath.entranceNodeId];
+          if (simPathEntrance) candidateCoords.push(simPathEntrance.local);
+        }
+      }
+    }
+
+    if (candidateCoords.length === 0) return;
+
+    const minDistance = Math.min(
+      ...candidateCoords.map((pt) => computeLocalDistanceMeters(gpsProjection.local, pt)),
+    );
+    const prevCount =
+      arrivalStreakRef.current.targetId === targetId ? arrivalStreakRef.current.count : 0;
+
+    const result = evaluateArrivalStrict({
+      source: gpsPosition.source,
+      accuracyMeters: gpsPosition.rawAccuracy,
+      distanceToTargetMeters: minDistance,
+      sampleTimestampMs: gpsPosition.timestamp,
+      nowMs: Date.now(),
+      consecutiveValidCount: prevCount,
+      arrivalRadiusMeters: 10.0,
+      requiredConsecutiveReadings: 2,
+    });
+
+    arrivalStreakRef.current = {
+      targetId,
+      count: result.nextConsecutiveCount,
+      lastTimestamp: gpsPosition.timestamp,
+    };
+    setLatestArrivalEval(result);
+
+    if (result.arrived) {
+      let newlyRecorded = false;
+      setGroupProgress((prev) => {
+        const regTargetId = groupTheme.registrationPlaceId;
+        const shouldMarkRegistered = targetId === regTargetId || prev.registered;
+        const alreadyRecorded = prev.arrivedPlaceIds.includes(targetId);
+        if (shouldMarkRegistered === prev.registered && alreadyRecorded) {
+          return prev;
+        }
+        newlyRecorded = !alreadyRecorded;
+        const nextProgress: StoredGroupProgress = {
+          registered: shouldMarkRegistered,
+          arrivedPlaceIds: alreadyRecorded
+            ? prev.arrivedPlaceIds
+            : [...prev.arrivedPlaceIds, targetId],
+        };
+        saveGroupProgress(istClock.dateIso, groupId, nextProgress);
+        return nextProgress;
+      });
+      if (newlyRecorded) {
+        const label = PLACE_DISPLAY_NAMES[targetId] ?? targetId;
+        speakText(`Arrived at ${label}.`);
+      }
+    }
+  }, [
+    activePage,
+    gpsPosition,
+    gpsProjection,
+    guidedNav.targetPlaceId,
+    adminConfig.redRegistrationLocal,
+    groupTheme.registrationPlaceId,
+    istClock.dateIso,
+    groupId,
+  ]);
+
+  // User View Only: send live anonymous GPS heartbeat when on campus with device GPS
+  useEffect(() => {
+    if (
+      activePage !== 'user' ||
+      !gpsPosition ||
+      !gpsProjection?.onCampus ||
+      gpsPosition.source !== 'gps'
+    ) {
+      return;
+    }
     let cancelled = false;
     const sendPing = () => {
       if (cancelled) return;
@@ -383,9 +681,11 @@ function CampusNavigatorApp() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sessionId: telemetrySessionId,
+          group: groupId,
           lat: gpsPosition.lat,
           lng: gpsPosition.lng,
-          accuracy: gpsPosition.accuracy,
+          accuracy: gpsPosition.rawAccuracy,
+          activeTargetId: manualSelectedPlaceId ?? guidedNav.targetPlaceId,
         }),
       }).catch(() => {});
     };
@@ -395,16 +695,57 @@ function CampusNavigatorApp() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [activePage, gpsPosition, gpsProjection, telemetrySessionId]);
+  }, [
+    activePage,
+    gpsPosition,
+    gpsProjection,
+    telemetrySessionId,
+    groupId,
+    manualSelectedPlaceId,
+    guidedNav.targetPlaceId,
+  ]);
 
-  // Admin View Only: poll proportional walkway crowd density
+  // Admin View Only: check auth status & poll protected 3-color traffic snapshot
+  const refreshAdminAuthStatus = useCallback(async (tokenOverride?: string | null) => {
+    try {
+      const tok = tokenOverride !== undefined ? tokenOverride : adminToken;
+      const headers: Record<string, string> = {};
+      if (tok) headers.Authorization = `Bearer ${tok}`;
+      const resp = await fetch('/api/admin/auth/status', { headers, cache: 'no-store' });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as AdminAuthState;
+      setAdminAuthState(data);
+      if (!data.authenticated && tok) {
+        setAdminToken(null);
+      }
+    } catch {
+      // ignore
+    }
+  }, [adminToken]);
+
   useEffect(() => {
     if (activePage !== 'admin') return;
+    void refreshAdminAuthStatus();
+  }, [activePage, refreshAdminAuthStatus]);
+
+  useEffect(() => {
+    if (activePage !== 'admin' || !adminToken) return;
     let cancelled = false;
     const fetchAdminData = async () => {
       try {
-        const trafficResp = await fetch('/api/admin/traffic', { cache: 'no-store' });
+        const trafficResp = await fetch(
+          `/api/admin/traffic?group=${encodeURIComponent(adminGroupFilter)}`,
+          {
+            headers: { Authorization: `Bearer ${adminToken}` },
+            cache: 'no-store',
+          },
+        );
         if (cancelled) return;
+        if (trafficResp.status === 401) {
+          setAdminToken(null);
+          setAdminAuthState((prev) => ({ ...prev, authenticated: false }));
+          return;
+        }
         if (trafficResp.ok) {
           const data = (await trafficResp.json()) as CampusTrafficSnapshot;
           if (!cancelled) setAdminTraffic(data);
@@ -421,7 +762,96 @@ function CampusNavigatorApp() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [activePage]);
+  }, [activePage, adminToken, adminGroupFilter]);
+
+  const handleAdminBootstrap = useCallback(async (password: string) => {
+    setAdminAuthBusy(true);
+    setAdminAuthError(null);
+    try {
+      const res = await fetch('/api/admin/auth/bootstrap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      const data = (await res.json()) as { token?: string; error?: string };
+      if (!res.ok || !data.token) {
+        setAdminAuthError(data.error || 'Could not bootstrap admin password.');
+      } else {
+        setAdminToken(data.token);
+        setAdminAuthState({ mode: 'claimed', configured: true, authenticated: true });
+      }
+    } catch {
+      setAdminAuthError('Unable to reach server for admin setup.');
+    } finally {
+      setAdminAuthBusy(false);
+    }
+  }, []);
+
+  const handleAdminLogin = useCallback(async (password: string) => {
+    setAdminAuthBusy(true);
+    setAdminAuthError(null);
+    try {
+      const res = await fetch('/api/admin/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      const data = (await res.json()) as { token?: string; error?: string };
+      if (!res.ok || !data.token) {
+        setAdminAuthError(data.error || 'Invalid administrator password.');
+      } else {
+        setAdminToken(data.token);
+        setAdminAuthState((prev) => ({ ...prev, configured: true, authenticated: true }));
+      }
+    } catch {
+      setAdminAuthError('Unable to reach server for sign-in.');
+    } finally {
+      setAdminAuthBusy(false);
+    }
+  }, []);
+
+  const handleAdminLogout = useCallback(async () => {
+    try {
+      if (adminToken) {
+        await fetch('/api/admin/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${adminToken}` },
+        });
+      }
+    } finally {
+      setAdminToken(null);
+      setAdminTraffic(null);
+      setSelectedAdminZoneId(null);
+      setAdminAuthState((prev) => ({ ...prev, authenticated: false }));
+    }
+  }, [adminToken]);
+
+  const handleSaveAdminConfig = useCallback(
+    async (nextConfig: AdminCampusConfig): Promise<boolean> => {
+      if (!adminToken) return false;
+      try {
+        const res = await fetch('/api/admin/config', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify(nextConfig),
+        });
+        if (!res.ok) return false;
+        const data = (await res.json()) as {
+          config?: AdminCampusConfig;
+          conflicts?: ScheduleConflictFlag[];
+        };
+        if (data.config) setAdminConfig(data.config);
+        if (data.conflicts) setScheduleConflicts(data.conflicts);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [adminToken],
+  );
 
   useEffect(() => {
     if (activePage !== 'user' || !gpsProjection) return;
@@ -446,28 +876,56 @@ function CampusNavigatorApp() {
     }
   }, [activePage, gpsProjection]);
 
-  const selectedPlaceId = manualSelectedPlaceId;
+  const visiblePlacesForGroup = useMemo(() => {
+    return CAMPUS_PLACES.filter((p) => {
+      if (routeMode === 'red') {
+        return p.id !== 'spot-registration-desk' && p.id !== 'spot-dispersal-east';
+      }
+      return p.id !== 'spot-registration-desk-red' && p.id !== 'spot-parking';
+    });
+  }, [routeMode]);
+
+  const effectiveTargetPlaceId = manualSelectedPlaceId ?? guidedNav.targetPlaceId;
+  const selectedPlaceId = effectiveTargetPlaceId;
 
   const selectedPlace: CampusPlace | null = useMemo(() => {
     if (!selectedPlaceId) return null;
     return CAMPUS_PLACES.find((p) => p.id === selectedPlaceId) ?? null;
   }, [selectedPlaceId]);
 
+  const manualOverridePlace: CampusPlace | null = useMemo(() => {
+    if (!manualSelectedPlaceId) return null;
+    return CAMPUS_PLACES.find((p) => p.id === manualSelectedPlaceId) ?? null;
+  }, [manualSelectedPlaceId]);
+
   const currentPositionLabel = useMemo(() => {
+    if (!gpsPosition) {
+      return 'Waiting for live GPS permission';
+    }
     if (gpsProjection?.onCampus && userCampusContext) {
       return `Current Position · ${userCampusContext.headline}`;
     }
     if (gpsProjection?.onCampus) {
       return 'Current Position · Inside Campus';
     }
-    return 'Current Position · Wet Garden East';
-  }, [gpsProjection, userCampusContext]);
+    return routeMode === 'red'
+      ? 'Outside School Boundary (Routing via Red Entry)'
+      : 'Outside School Boundary (Routing via Main Gate)';
+  }, [gpsPosition, gpsProjection, userCampusContext, routeMode]);
 
   const activeRoute = useMemo(() => {
-    if (!selectedPlaceId) return null;
-    const origin = gpsPosition ? { lat: gpsPosition.lat, lng: gpsPosition.lng } : null;
-    return findShortestCampusPath(origin, selectedPlaceId);
-  }, [selectedPlaceId, gpsPosition]);
+    if (!effectiveTargetPlaceId) return null;
+    const origin =
+      gpsPosition && gpsProjection?.onCampus
+        ? { lat: gpsPosition.lat, lng: gpsPosition.lng }
+        : gpsPosition
+          ? { lat: gpsPosition.lat, lng: gpsPosition.lng }
+          : null;
+    return findShortestCampusPath(origin, effectiveTargetPlaceId, {
+      redDeskLocal: adminConfig.redRegistrationLocal,
+      routeMode,
+    });
+  }, [effectiveTargetPlaceId, gpsPosition, gpsProjection, adminConfig.redRegistrationLocal, routeMode]);
 
   const activeRoutes: ComputedCampusRoute[] = useMemo(() => {
     return activeRoute ? [activeRoute] : [];
@@ -480,27 +938,27 @@ function CampusNavigatorApp() {
 
   const filteredPlaces = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return CAMPUS_PLACES;
-    return CAMPUS_PLACES.filter(
+    if (!q) return visiblePlacesForGroup;
+    return visiblePlacesForGroup.filter(
       (p) =>
         p.name.toLowerCase().includes(q) ||
         p.buildingName.toLowerCase().includes(q) ||
         p.description.toLowerCase().includes(q) ||
         Boolean(p.keywords?.some((kw) => kw.toLowerCase().includes(q))),
     );
-  }, [searchQuery]);
+  }, [searchQuery, visiblePlacesForGroup]);
 
   const filteredPathPlaces = useMemo(() => {
     const q = pathToFilter.trim().toLowerCase();
-    if (!q) return CAMPUS_PLACES;
-    return CAMPUS_PLACES.filter(
+    if (!q) return visiblePlacesForGroup;
+    return visiblePlacesForGroup.filter(
       (p) =>
         p.name.toLowerCase().includes(q) ||
         p.buildingName.toLowerCase().includes(q) ||
         p.description.toLowerCase().includes(q) ||
         Boolean(p.keywords?.some((kw) => kw.toLowerCase().includes(q))),
     );
-  }, [pathToFilter]);
+  }, [pathToFilter, visiblePlacesForGroup]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -521,7 +979,7 @@ function CampusNavigatorApp() {
   const handleSelectPlace = useCallback(
     (placeId: string) => {
       if (placeId === 'origin-car-area') {
-        setManualSelectedPlaceId('spot-parking');
+        setManualSelectedPlaceId(routeMode === 'red' ? 'spot-parking' : 'spot-dispersal-east');
         setSearchFocused(false);
         setPathDropdownOpen(false);
         return;
@@ -536,7 +994,7 @@ function CampusNavigatorApp() {
       setPathDropdownOpen(false);
       setPathToFilter('');
     },
-    [gpsPosition, gpsStatus, requestPreciseLocation],
+    [gpsPosition, gpsStatus, requestPreciseLocation, routeMode],
   );
 
   const handleClearRoute = useCallback(() => {
@@ -883,7 +1341,7 @@ function CampusNavigatorApp() {
         return {
           tone: 'inside' as const,
           headline,
-          detail: 'Live GPS',
+          detail: `GPS ±${gpsPosition.rawAccuracy.toFixed(1)}m`,
         };
       }
       if (geofenceEvent === 'left') {
@@ -896,7 +1354,7 @@ function CampusNavigatorApp() {
       return {
         tone: 'outside' as const,
         headline: 'Outside school',
-        detail: 'Campus map ready',
+        detail: 'Network route ready',
       };
     }
     if (gpsStatus === 'denied') {
@@ -913,26 +1371,36 @@ function CampusNavigatorApp() {
         detail: '3D campus view',
       };
     }
+    if (gpsStatus === 'prompting') {
+      return {
+        tone: 'pending' as const,
+        headline: 'Locating GPS…',
+        detail: 'Confirm browser prompt',
+      };
+    }
     return {
       tone: 'pending' as const,
-      headline: 'Acquiring GPS',
-      detail: errorMessage || 'Locating',
+      headline: 'GPS off',
+      detail: 'Tap Enable GPS below',
     };
-  }, [gpsStatus, gpsPosition, gpsProjection, userCampusContext, geofenceEvent, errorMessage]);
+  }, [gpsStatus, gpsPosition, gpsProjection, userCampusContext, geofenceEvent]);
 
   const isNight = theme === 'night';
   const isAdmin = activePage === 'admin';
   const originUrl = typeof window !== 'undefined' ? window.location.origin : '';
-  const campusMapGreenUrl = `${originUrl}/campus-map`;
-  const campusMapRedUrl = `${originUrl}/campus-map-red`;
-  const campusMapBlueUrl = `${originUrl}/campus-map-blue`;
-  const adminTrafficFullUrl = `${originUrl}/admin`;
+  const campusMapGreenUrl = `${originUrl}/group-a`;
+  const campusMapRedUrl = `${originUrl}/group-b`;
+  const campusMapBlueUrl = `${originUrl}/group-c`;
+  const adminTrafficFullUrl = `${originUrl}/admin-traffic`;
+  const showOffCampusNetwork =
+    !isAdmin && Boolean(gpsProjection && !gpsProjection.onCampus && activeRoute);
 
   return (
     <main
       className="relative h-screen w-screen overflow-hidden bg-sky-50 text-slate-900 dark:bg-[#130b33] dark:text-slate-50"
       data-app-theme={theme}
       data-active-page={activePage}
+      data-group-id={groupId}
       data-route-mode={routeMode}
     >
       {/* Primary Interactive 3D Campus Viewport */}
@@ -946,18 +1414,24 @@ function CampusNavigatorApp() {
         viewAngle={viewAngle}
         activeRoute={isAdmin ? null : activeRoute}
         activeRoutes={isAdmin ? [] : activeRoutes}
-        trafficSegments={isAdmin ? adminTraffic?.segments ?? [] : []}
+        networkEdges={walkwayNetworkSegments}
+        showNetworkOverlay={showOffCampusNetwork}
+        trafficSegments={isAdmin && adminToken ? adminTraffic?.segments ?? [] : []}
+        trafficZones={isAdmin && adminToken ? adminTraffic?.zones ?? [] : []}
+        selectedZoneId={isAdmin && adminToken ? selectedAdminZoneId : null}
+        redRegistrationLocal={adminConfig.redRegistrationLocal}
         selectedPlaceId={isAdmin ? null : selectedPlaceId}
         selectedPlaceIds={isAdmin ? [] : selectedPlaceIds}
         introActive={!isAdmin && introPhase === 'visible'}
         recenterTrigger={recenterTrigger}
         onSceneReady={() => setSceneReady(true)}
         onSelectPlace={isAdmin ? () => {} : handleSelectPlace}
+        onSelectZone={isAdmin && adminToken ? (zoneId) => setSelectedAdminZoneId(zoneId) : undefined}
       />
 
       {/* Slim Horizontal Top Bar */}
       <header className="pointer-events-none fixed top-2.5 right-2.5 left-2.5 z-20 flex flex-col gap-1.5 sm:top-3 sm:right-4 sm:left-4">
-        <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 text-slate-900 shadow-lg backdrop-blur-sm dark:border-fuchsia-400/50 dark:bg-[#14153f]/95 dark:text-slate-50">
+        <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-slate-200/95 bg-white/95 px-2.5 py-1.5 text-slate-900 shadow-lg dark:border-fuchsia-400/50 dark:bg-[#14153f]/95 dark:text-slate-50">
           <div className="flex min-w-0 items-center gap-2">
             <h1 className="font-display flex items-center gap-1.5 text-xs font-bold tracking-tight text-slate-900 sm:text-sm dark:text-white">
               <span className="truncate">Sanskriti The Gurukul</span>
@@ -974,8 +1448,24 @@ function CampusNavigatorApp() {
 
             {!isAdmin && (
               <div
+                data-testid="group-website-badge"
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-extrabold ${
+                  routeMode === 'red'
+                    ? 'bg-red-100 text-red-800 dark:bg-red-950/80 dark:text-red-200'
+                    : routeMode === 'blue'
+                      ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/80 dark:text-blue-200'
+                      : 'bg-green-100 text-green-800 dark:bg-emerald-950/80 dark:text-emerald-200'
+                }`}
+              >
+                <span>{groupTheme.label}</span>
+                <span className="hidden opacity-75 sm:inline">· {istClock.clock12} IST</span>
+              </div>
+            )}
+
+            {!isAdmin && (
+              <div
                 data-testid="gps-status-text"
-                className={`hidden items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold md:inline-flex ${
+                className={`hidden items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold lg:inline-flex ${
                   gpsBoundaryDisplay.tone === 'inside'
                     ? 'bg-teal-50 text-teal-800 dark:bg-emerald-950/70 dark:text-emerald-300'
                     : gpsBoundaryDisplay.tone === 'outside'
@@ -1002,30 +1492,64 @@ function CampusNavigatorApp() {
                 className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white dark:bg-indigo-900"
               >
                 <ShieldCheck className="h-3 w-3 text-sky-400" />
-                <span>Admin Crowd Monitor</span>
+                <span>Admin Crowd Monitor · {istClock.clock12} IST</span>
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <nav
-              aria-label="Page Switcher"
+              aria-label="Website Switcher"
               data-testid="page-switcher"
               className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-cyan-400/45 dark:bg-[#0f1336]"
             >
               <button
                 type="button"
-                data-testid="nav-user-view-btn"
-                onClick={() => setOpenCampusPrompt('confirm')}
-                aria-current={!isAdmin ? 'page' : undefined}
-                className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
-                  !isAdmin
-                    ? 'bg-sky-600 text-white shadow-sm'
+                data-testid="nav-group-a-btn"
+                onClick={() => {
+                  setOpenCampusPrompt(null);
+                  navigateToPage('user', 'A');
+                }}
+                aria-current={!isAdmin && groupId === 'A' ? 'page' : undefined}
+                className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-[11px] font-bold transition-colors sm:px-2 ${
+                  !isAdmin && groupId === 'A'
+                    ? 'bg-green-600 text-white shadow-sm'
                     : 'text-slate-600 hover:text-slate-900 dark:text-indigo-200 dark:hover:text-white'
                 }`}
               >
-                <Navigation className="h-3 w-3" />
-                <span>Campus Map</span>
+                <span>Group A</span>
+              </button>
+              <button
+                type="button"
+                data-testid="nav-group-b-btn"
+                onClick={() => {
+                  setOpenCampusPrompt(null);
+                  navigateToPage('user', 'B');
+                }}
+                aria-current={!isAdmin && groupId === 'B' ? 'page' : undefined}
+                className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-[11px] font-bold transition-colors sm:px-2 ${
+                  !isAdmin && groupId === 'B'
+                    ? 'bg-red-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-indigo-200 dark:hover:text-white'
+                }`}
+              >
+                <span>Group B</span>
+              </button>
+              <button
+                type="button"
+                data-testid="nav-group-c-btn"
+                onClick={() => {
+                  setOpenCampusPrompt(null);
+                  navigateToPage('user', 'C');
+                }}
+                aria-current={!isAdmin && groupId === 'C' ? 'page' : undefined}
+                className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-[11px] font-bold transition-colors sm:px-2 ${
+                  !isAdmin && groupId === 'C'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-indigo-200 dark:hover:text-white'
+                }`}
+              >
+                <span>Group C</span>
               </button>
               <button
                 type="button"
@@ -1035,14 +1559,14 @@ function CampusNavigatorApp() {
                   navigateToPage('admin');
                 }}
                 aria-current={isAdmin ? 'page' : undefined}
-                className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
+                className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition-colors ${
                   isAdmin
                     ? 'bg-slate-900 text-white shadow-sm dark:bg-fuchsia-600'
                     : 'text-slate-600 hover:text-slate-900 dark:text-indigo-200 dark:hover:text-white'
                 }`}
               >
                 <Activity className="h-3 w-3" />
-                <span>Admin Traffic</span>
+                <span>Admin</span>
               </button>
               <button
                 type="button"
@@ -1051,7 +1575,7 @@ function CampusNavigatorApp() {
                   setOpenCampusPrompt((prev) => (prev === 'links' ? null : 'links'))
                 }
                 aria-label="Open website page links"
-                title="Show Campus Map & Admin links"
+                title="Show Group A, B, C & Admin URLs"
                 className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-slate-600 transition-colors hover:bg-white hover:text-slate-900 dark:text-indigo-200 dark:hover:bg-[#191b4c] dark:hover:text-white"
               >
                 <Link2 className="h-3 w-3" />
@@ -1161,7 +1685,7 @@ function CampusNavigatorApp() {
             data-testid="horizontal-nav-row"
           >
             <div ref={searchBoxRef} className="relative min-w-0 flex-1">
-              <div className="flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 shadow-md backdrop-blur-sm sm:px-3 sm:py-2 dark:border-cyan-400/45 dark:bg-[#13173d]/95">
+              <div className="flex items-center gap-2 rounded-xl border border-slate-200/95 bg-white/95 px-2.5 py-1.5 shadow-md sm:px-3 sm:py-2 dark:border-cyan-400/45 dark:bg-[#13173d]/95">
                 <Search className="h-3.5 w-3.5 shrink-0 text-slate-400 sm:h-4 sm:w-4 dark:text-cyan-300" />
                 <label htmlFor="campus-map-search" className="sr-only">
                   Search the Map
@@ -1186,7 +1710,7 @@ function CampusNavigatorApp() {
                       handleSelectPlace(filteredPlaces[0].id);
                     }
                   }}
-                  placeholder="Search (Mime Show, Live Music, Puppet Show, Auditorium...)"
+                  placeholder="Search (Mime Show, Stage Show, Puppet Show...)"
                   className="w-full min-w-0 bg-transparent text-xs text-slate-900 placeholder-slate-400 focus:outline-none dark:text-white dark:placeholder-indigo-300/75"
                 />
                 {searchQuery && (
@@ -1246,13 +1770,13 @@ function CampusNavigatorApp() {
                 onClick={() => setPathDropdownOpen((prev) => !prev)}
                 data-testid="path-toggle-btn"
                 aria-expanded={pathDropdownOpen}
-                className="flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 text-left text-xs shadow-md backdrop-blur-sm transition-colors hover:border-sky-400 sm:px-3 sm:py-2 dark:border-cyan-400/45 dark:bg-[#13173d]/95 dark:text-white"
+                className="flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-xl border border-slate-200/95 bg-white/95 px-2.5 py-1.5 text-left text-xs shadow-md transition-colors hover:border-sky-400 sm:px-3 sm:py-2 dark:border-cyan-400/45 dark:bg-[#13173d]/95 dark:text-white"
               >
                 <span className="flex min-w-0 items-center gap-1.5">
                   <Route className="h-3.5 w-3.5 shrink-0 text-sky-600 sm:h-4 sm:w-4 dark:text-cyan-300" />
                   <span className="font-bold text-slate-900 dark:text-white">Path</span>
                   <span className="truncate text-[11px] text-slate-500 dark:text-indigo-200/85">
-                    {selectedPlace ? `→ ${selectedPlace.name}` : '→ Choose venue'}
+                    {selectedPlace ? `→ ${selectedPlace.name}` : '→ Auto Guided'}
                   </span>
                 </span>
                 <ChevronDown
@@ -1311,7 +1835,7 @@ function CampusNavigatorApp() {
                               handleSelectPlace(filteredPathPlaces[0].id);
                             }
                           }}
-                          placeholder="Mime Show, Puppet Show, Auditorium..."
+                          placeholder="Mime Show, Stage Show, Food Stalls..."
                           className="w-full bg-transparent text-xs text-slate-900 placeholder-slate-400 focus:outline-none dark:text-white dark:placeholder-indigo-300/60"
                         />
                         {pathToFilter && (
@@ -1349,7 +1873,7 @@ function CampusNavigatorApp() {
                     ))}
                   </div>
 
-                  {selectedPlaceId && (
+                  {manualSelectedPlaceId && (
                     <button
                       type="button"
                       onClick={handleClearRoute}
@@ -1357,7 +1881,7 @@ function CampusNavigatorApp() {
                       className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-indigo-500/40 dark:bg-[#191b4c] dark:text-indigo-100 dark:hover:bg-violet-900/60"
                     >
                       <X className="h-3.5 w-3.5" />
-                      Clear Path
+                      Resume Auto Guide
                     </button>
                   )}
                 </div>
@@ -1366,300 +1890,208 @@ function CampusNavigatorApp() {
           </div>
         )}
 
-        {/* Admin Live Traffic Legend Bar */}
+        {/* Protected Central Admin Crowd Monitor & Controls */}
         {isAdmin && (
-          <div
-            data-testid="admin-traffic-panel"
-            className="pointer-events-auto flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 text-xs text-slate-900 shadow-lg backdrop-blur-sm sm:gap-2 sm:px-3 sm:py-2 dark:border-cyan-400/45 dark:bg-[#13173d]/95 dark:text-slate-100"
-          >
-            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-              <span className="font-bold text-slate-900 dark:text-white">Crowd Areas</span>
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                <span className="h-2.5 w-4 rounded-full bg-sky-600" />
-                Blue (Clear)
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                <span className="h-2.5 w-4 rounded-full bg-yellow-500" />
-                Yellow (Moderate)
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                <span className="h-2.5 w-4 rounded-full bg-amber-800" />
-                Brown (Dense)
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                <span className="h-2.5 w-4 rounded-full bg-red-600" />
-                Red (Heavy)
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span
-                data-testid="admin-active-visitors"
-                className="rounded-md bg-slate-100 px-2.5 py-0.5 font-bold text-slate-900 dark:bg-indigo-950/80 dark:text-cyan-200"
-              >
-                People Tracked: {adminTraffic?.totalActiveVisitors ?? 0}
-              </span>
-            </div>
-          </div>
+          <AdminDashboardOverlay
+            authState={adminAuthState}
+            adminToken={adminToken}
+            authError={adminAuthError}
+            authBusy={adminAuthBusy}
+            traffic={adminTraffic}
+            groupFilter={adminGroupFilter}
+            selectedZoneId={selectedAdminZoneId}
+            config={adminConfig}
+            conflicts={scheduleConflicts}
+            onGroupFilterChange={setAdminGroupFilter}
+            onSelectZone={setSelectedAdminZoneId}
+            onBootstrapPassword={handleAdminBootstrap}
+            onLoginPassword={handleAdminLogin}
+            onLogout={handleAdminLogout}
+            onSaveConfig={handleSaveAdminConfig}
+          />
         )}
       </header>
 
-      {/* Website Links Panel (Green, Red, Blue, Admin) */}
+      {/* Website Links Panel (Group A Green, Group B Red, Group C Blue, Admin) */}
       {openCampusPrompt && (
-        <div className="pointer-events-auto fixed inset-x-3 top-24 z-40 mx-auto w-full max-w-lg rounded-2xl border border-sky-200 bg-white/95 p-4 text-slate-900 shadow-2xl backdrop-blur-md sm:inset-x-auto sm:right-4 sm:top-16 dark:border-cyan-400/50 dark:bg-[#141642]/95 dark:text-slate-100">
-          {openCampusPrompt === 'confirm' ? (
-            <div data-testid="open-campus-map-dialog">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Open Campus Map?
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-600 dark:text-indigo-200">
-                    Open the visitor Campus Map and view separate links for Green, Red, Blue websites and Admin Traffic.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setOpenCampusPrompt(null)}
-                  aria-label="Close prompt"
-                  className="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-violet-900/60 dark:hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+        <div className="pointer-events-auto fixed inset-x-3 top-24 z-40 mx-auto w-full max-w-lg rounded-2xl border border-sky-200 bg-white/95 p-4 text-slate-900 shadow-2xl sm:inset-x-auto sm:right-4 sm:top-16 dark:border-cyan-400/50 dark:bg-[#141642]/95 dark:text-slate-100">
+          <div data-testid="website-links-panel" className="space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Zephyr 2026 Website Links (Groups A, B, C &amp; Admin)
+                </h2>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-indigo-200/85">
+                  Four independent routes: Green (Group A), Red (Group B), Blue (Group C), and Protected Admin Monitor.
+                </p>
               </div>
-              <div className="mt-3 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setOpenCampusPrompt(null)}
-                  className="cursor-pointer rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-indigo-500/40 dark:text-indigo-200 dark:hover:bg-indigo-950"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  data-testid="confirm-open-campus-map-btn"
-                  onClick={() => {
-                    navigateToPage('user', 'green');
-                    setOpenCampusPrompt('links');
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-sky-500"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  <span>Open</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setOpenCampusPrompt(null)}
+                aria-label="Close website links"
+                className="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-violet-900/60 dark:hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-          ) : (
-            <div data-testid="website-links-panel" className="space-y-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Website Page Links (Green, Red, Blue &amp; Admin)
-                  </h2>
-                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-indigo-200/85">
-                    Select any map website or admin traffic dashboard URL below
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setOpenCampusPrompt(null)}
-                  aria-label="Close website links"
-                  className="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-violet-900/60 dark:hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
 
-              {/* Green Website */}
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/75 p-2.5 dark:border-emerald-400/40 dark:bg-emerald-950/40">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
-                    Campus Map (Green Website)
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void copyWebsiteLink('user', campusMapGreenUrl)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 dark:border-emerald-400/40 dark:bg-[#11153d] dark:text-emerald-200"
-                    >
-                      {copiedLinkKey === 'user' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                      <span>{copiedLinkKey === 'user' ? 'Copied' : 'Copy'}</span>
-                    </button>
-                    <a
-                      href="/campus-map"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        navigateToPage('user', 'green');
-                        setOpenCampusPrompt(null);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-500"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                      <span>Open</span>
-                    </a>
-                  </div>
+            {/* Group A (Green Website) */}
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/75 p-2.5 dark:border-emerald-400/40 dark:bg-emerald-950/40">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                  Group A · Green Website (Yoga Pavilion Check-In)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void copyWebsiteLink('user', campusMapGreenUrl)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 dark:border-emerald-400/40 dark:bg-[#11153d] dark:text-emerald-200"
+                  >
+                    {copiedLinkKey === 'user' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedLinkKey === 'user' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  <a
+                    href="/group-a"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateToPage('user', 'A');
+                      setOpenCampusPrompt(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-500"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    <span>Open</span>
+                  </a>
                 </div>
-                <p className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-indigo-100">
-                  {campusMapGreenUrl}
-                </p>
               </div>
-
-              {/* Red Website */}
-              <div className="rounded-xl border border-rose-200 bg-rose-50/75 p-2.5 dark:border-rose-400/40 dark:bg-rose-950/40">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-rose-900 dark:text-rose-200">
-                    Campus Map (Red Website)
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void copyWebsiteLink('red', campusMapRedUrl)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-rose-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-50 dark:border-rose-400/40 dark:bg-[#11153d] dark:text-rose-200"
-                    >
-                      {copiedLinkKey === 'red' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                      <span>{copiedLinkKey === 'red' ? 'Copied' : 'Copy'}</span>
-                    </button>
-                    <a
-                      href="/campus-map-red"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        navigateToPage('user', 'red');
-                        setOpenCampusPrompt(null);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-rose-500"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                      <span>Open</span>
-                    </a>
-                  </div>
-                </div>
-                <p className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-indigo-100">
-                  {campusMapRedUrl}
-                </p>
-              </div>
-
-              {/* Blue Website */}
-              <div className="rounded-xl border border-blue-200 bg-blue-50/75 p-2.5 dark:border-blue-400/40 dark:bg-blue-950/40">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-blue-900 dark:text-blue-200">
-                    Campus Map (Blue Website)
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void copyWebsiteLink('blue', campusMapBlueUrl)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-blue-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-50 dark:border-blue-400/40 dark:bg-[#11153d] dark:text-blue-200"
-                    >
-                      {copiedLinkKey === 'blue' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                      <span>{copiedLinkKey === 'blue' ? 'Copied' : 'Copy'}</span>
-                    </button>
-                    <a
-                      href="/campus-map-blue"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        navigateToPage('user', 'blue');
-                        setOpenCampusPrompt(null);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-blue-500"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                      <span>Open</span>
-                    </a>
-                  </div>
-                </div>
-                <p className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-indigo-100">
-                  {campusMapBlueUrl}
-                </p>
-              </div>
-
-              {/* Admin Traffic */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5 dark:border-fuchsia-400/40 dark:bg-[#1e174b]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-900 dark:text-fuchsia-200">
-                    Admin Traffic Page
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void copyWebsiteLink('admin', adminTrafficFullUrl)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 dark:border-fuchsia-400/40 dark:bg-[#141138] dark:text-fuchsia-200"
-                    >
-                      {copiedLinkKey === 'admin' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                      <span>{copiedLinkKey === 'admin' ? 'Copied' : 'Copy'}</span>
-                    </button>
-                    <a
-                      href="/admin"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        navigateToPage('admin');
-                        setOpenCampusPrompt(null);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-slate-700 dark:bg-fuchsia-600 dark:hover:bg-fuchsia-500"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                      <span>Open</span>
-                    </a>
-                  </div>
-                </div>
-                <p className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-indigo-100">
-                  {adminTrafficFullUrl}
-                </p>
-              </div>
+              <p className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-indigo-100">
+                {campusMapGreenUrl}
+              </p>
             </div>
-          )}
+
+            {/* Group B (Red Website) */}
+            <div className="rounded-xl border border-rose-200 bg-rose-50/75 p-2.5 dark:border-rose-400/40 dark:bg-rose-950/40">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-rose-900 dark:text-rose-200">
+                  Group B · Red Website (Simulation Pathway Check-In)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void copyWebsiteLink('red', campusMapRedUrl)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-rose-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-50 dark:border-rose-400/40 dark:bg-[#11153d] dark:text-rose-200"
+                  >
+                    {copiedLinkKey === 'red' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedLinkKey === 'red' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  <a
+                    href="/group-b"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateToPage('user', 'B');
+                      setOpenCampusPrompt(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-rose-500"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    <span>Open</span>
+                  </a>
+                </div>
+              </div>
+              <p className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-indigo-100">
+                {campusMapRedUrl}
+              </p>
+            </div>
+
+            {/* Group C (Blue Website) */}
+            <div className="rounded-xl border border-blue-200 bg-blue-50/75 p-2.5 dark:border-blue-400/40 dark:bg-blue-950/40">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-blue-900 dark:text-blue-200">
+                  Group C · Blue Website (Yoga Pavilion Check-In)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void copyWebsiteLink('blue', campusMapBlueUrl)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-blue-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-50 dark:border-blue-400/40 dark:bg-[#11153d] dark:text-blue-200"
+                  >
+                    {copiedLinkKey === 'blue' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedLinkKey === 'blue' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  <a
+                    href="/group-c"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateToPage('user', 'C');
+                      setOpenCampusPrompt(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-blue-500"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    <span>Open</span>
+                  </a>
+                </div>
+              </div>
+              <p className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-indigo-100">
+                {campusMapBlueUrl}
+              </p>
+            </div>
+
+            {/* Admin Traffic */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5 dark:border-fuchsia-400/40 dark:bg-[#1e174b]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900 dark:text-fuchsia-200">
+                  Protected Admin Crowd Monitor
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void copyWebsiteLink('admin', adminTrafficFullUrl)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 dark:border-fuchsia-400/40 dark:bg-[#141138] dark:text-fuchsia-200"
+                  >
+                    {copiedLinkKey === 'admin' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedLinkKey === 'admin' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  <a
+                    href="/admin-traffic"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateToPage('admin');
+                      setOpenCampusPrompt(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-slate-700 dark:bg-fuchsia-600 dark:hover:bg-fuchsia-500"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    <span>Open</span>
+                  </a>
+                </div>
+              </div>
+              <p className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-indigo-100">
+                {adminTrafficFullUrl}
+              </p>
+            </div>
+          </div>
         </div>
       )}
 
-      {/* Active Shortest-Path Walking Route Card (User View Only) */}
-      {!isAdmin && activeRoute && selectedPlace && (
-        <section
-          aria-label="Walking Directions"
-          className="pointer-events-auto fixed bottom-14 left-3 z-20 w-[min(410px,calc(100vw-1.5rem))] rounded-xl border border-emerald-200 bg-white/95 p-3 text-slate-900 shadow-2xl sm:bottom-4 sm:left-4 sm:p-3.5 dark:border-cyan-400/55 dark:bg-[#161542]/95 dark:text-slate-100"
-          data-testid="route-directions-card"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                {selectedPlace.name}
-              </h2>
-              <p className="text-[11px] text-slate-500 dark:text-cyan-200/85">
-                {selectedPlace.buildingName}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleClearRoute}
-              aria-label="Clear Route"
-              className="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:text-cyan-200 dark:hover:bg-violet-900/60 dark:hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div
-            className={`mt-2 flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs font-bold ${
-              routeMode === 'red'
-                ? 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-400/50 dark:bg-rose-950/80 dark:text-rose-200'
-                : routeMode === 'blue'
-                  ? 'border-blue-300 bg-blue-50 text-blue-900 dark:border-blue-400/50 dark:bg-blue-950/80 dark:text-blue-200'
-                  : 'border-green-300 bg-green-50 text-green-900 dark:border-green-400/50 dark:bg-green-950/80 dark:text-green-200'
-            }`}
-          >
-            <span className="flex items-center gap-1.5">
-              <Navigation className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                Walking Path Shown in {routeMode.toUpperCase()}
-              </span>
-            </span>
-          </div>
-
-          <p
-            className="mt-2 text-[11px] leading-relaxed text-slate-600 dark:text-indigo-100/90"
-            data-testid="place-description"
-          >
-            {selectedPlace.description}
-          </p>
-        </section>
+      {/* Live IST Guided Itinerary HUD Card (User View Only) */}
+      {!isAdmin && (
+        <GuidedItineraryPanel
+          groupTheme={groupTheme}
+          istClock12={istClock.clock12}
+          istDateIso={istClock.dateIso}
+          guided={guidedNav}
+          activeRoute={activeRoute}
+          gpsStatus={gpsStatus}
+          gpsPosition={gpsPosition}
+          onCampus={Boolean(gpsProjection?.onCampus)}
+          arrivalEval={latestArrivalEval}
+          isManualOverride={Boolean(manualSelectedPlaceId)}
+          manualPlaceName={manualOverridePlace?.name ?? null}
+          onEnableGps={requestPreciseLocation}
+          onResumeAutoGuide={handleClearRoute}
+          onPreviewStop={handleSelectPlace}
+        />
       )}
 
       {/* Campus Voice & Text Chatbot */}

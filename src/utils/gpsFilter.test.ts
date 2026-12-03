@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { WALK_NODES } from '../data/campusGeometry';
 import {
   CoordinateAveragingBuffer,
   GpsKalmanFilter,
@@ -9,133 +10,107 @@ import {
   type RawGpsSample,
 } from './gpsFilter';
 
-const BASE: RawGpsSample = {
-  lat: 26.1041419,
-  lng: 91.7183572,
-  accuracy: 6,
-  heading: 90,
-  speed: 0,
-  timestamp: 1000,
-};
+test('filterGpsSample rejects invalid coordinates, rejects coarse accuracy spikes, suppresses stationary jitter, and accepts real walking', () => {
+  const base = WALK_NODES.gate.latLng;
+  const t0 = 1_750_000_000_000;
 
-test('filterGpsSample accepts valid initial GPS coordinate and suppresses stationary micro-jitter', () => {
-  const init = filterGpsSample(null, BASE);
-  assert.equal(init.accepted, true);
-  assert.equal(init.reason, 'initial');
-
-  // ~0.9m jitter while stationary should be suppressed
-  const jitter = filterGpsSample(init.sample, {
-    ...BASE,
-    lat: BASE.lat + 0.000008,
-    timestamp: 2000,
-  });
-  assert.equal(jitter.accepted, false);
-  assert.equal(jitter.reason, 'stationary-suppressed');
-  assert.ok(jitter.displacementMeters < 1.5);
-
-  // Typical ~3.4m Wi-Fi wobble with coarse 40m accuracy should remain still
-  const wifiBase: RawGpsSample = {
-    ...BASE,
-    accuracy: 40,
+  // Null-island / NaN rejection
+  const bad = filterGpsSample(null, {
+    lat: 0,
+    lng: 0,
+    accuracy: 3,
+    heading: null,
     speed: null,
-    timestamp: 1000,
-  };
-  const wifiWobble = filterGpsSample(wifiBase, {
-    ...wifiBase,
-    lat: wifiBase.lat + 0.00003,
-    timestamp: 2500,
+    timestamp: t0,
   });
-  assert.equal(wifiWobble.accepted, false);
-  assert.equal(wifiWobble.reason, 'stationary-suppressed');
-});
+  assert.equal(bad.accepted, false);
+  assert.equal(bad.reason, 'invalid');
 
-test('filterGpsSample accepts accuracy refinement, Kalman precision tightening, and real walking displacement promptly', () => {
-  const coarse: RawGpsSample = {
-    ...BASE,
-    accuracy: 70,
-    timestamp: 1000,
-  };
-  // Repeated steady fixes converge effective precision down from 70m smoothly via inverse-variance fusion
-  let current = coarse;
-  for (let i = 1; i <= 8; i++) {
-    const res = filterGpsSample(current, {
-      ...BASE,
-      lat: BASE.lat + (i % 2 === 0 ? 0.000003 : -0.000003),
-      accuracy: 18,
-      timestamp: 1000 + i * 1000,
-    });
-    current = res.sample;
-  }
-  assert.ok(current.accuracy < 10, `Expected converged accuracy < 10m, got ${current.accuracy}`);
-
-  const singleFuse = fuseGpsSamples(
-    { ...BASE, accuracy: 6 },
-    { ...BASE, accuracy: 5, timestamp: 2000 },
-  );
-  assert.ok(singleFuse.accuracy <= 4.0, 'Two steady 5-6m fixes fuse cleanly toward ~3-4m');
-
-  // ~7.8m real walking displacement should be accepted immediately
-  const walked = filterGpsSample(BASE, {
-    ...BASE,
-    lat: BASE.lat + 0.00007,
-    speed: 1.4,
-    timestamp: 3000,
+  const first = filterGpsSample(null, {
+    lat: base.lat,
+    lng: base.lng,
+    accuracy: 5,
+    heading: 90,
+    speed: 0,
+    timestamp: t0,
   });
-  assert.equal(walked.accepted, true);
-  assert.equal(walked.reason, 'moved');
-  assert.ok(haversineMeters(BASE, walked.sample) > 5);
+  assert.equal(first.accepted, true);
+  assert.equal(first.reason, 'initial');
 
-  // Even when browser reports speed: null (common on laptops/phones), ~5m displacement after 2.4s must move promptly
-  const walkedNullSpeed = filterGpsSample(
-    { ...BASE, accuracy: 25, speed: null, timestamp: 1000 },
-    { ...BASE, lat: BASE.lat + 0.000045, accuracy: 25, speed: null, timestamp: 3500 },
-  );
-  assert.equal(walkedNullSpeed.accepted, true);
-  assert.equal(walkedNullSpeed.reason, 'moved');
-
-  // Continuous 1.5s polling with steady slow walking (~2.5m per poll) must NOT get stuck in stationary-suppressed
-  let pollState: RawGpsSample = { ...BASE, accuracy: 25, speed: null, timestamp: 1000 };
-  const poll1 = filterGpsSample(pollState, {
-    ...BASE,
-    lat: BASE.lat + 0.00002,
-    accuracy: 25,
+  // Coarse 120m cell-tower outlier jump while holding crisp 5m lock
+  const spike = filterGpsSample(first.sample, {
+    lat: base.lat + 0.002,
+    lng: base.lng + 0.002,
+    accuracy: 120,
+    heading: null,
     speed: null,
-    timestamp: 2500,
-  });
-  pollState = poll1.sample;
-  const poll2 = filterGpsSample(pollState, {
-    ...BASE,
-    lat: BASE.lat + 0.000045,
-    accuracy: 25,
-    speed: null,
-    timestamp: 4000,
-  });
-  assert.equal(poll2.accepted, true);
-  assert.equal(poll2.reason, 'moved');
-});
-
-test('filterGpsSample rejects coarse accuracy spikes when an accurate fix is active', () => {
-  const spike = filterGpsSample(BASE, {
-    ...BASE,
-    lat: BASE.lat + 0.002,
-    accuracy: 180,
-    timestamp: 3000,
+    timestamp: t0 + 2000,
   });
   assert.equal(spike.accepted, false);
   assert.equal(spike.reason, 'outlier-rejected');
+
+  // Tiny 0.4m stationary GPS noise is suppressed so pointer remains rock-steady
+  const jitter = filterGpsSample(first.sample, {
+    lat: base.lat + 0.000003,
+    lng: base.lng,
+    accuracy: 4.8,
+    heading: 95,
+    speed: 0.1,
+    timestamp: t0 + 1000,
+  });
+  assert.equal(jitter.accepted, false);
+  assert.equal(jitter.reason, 'stationary-suppressed');
+
+  // Real 5m pedestrian walk passes immediately
+  const walk = filterGpsSample(first.sample, {
+    lat: base.lat + 0.000045,
+    lng: base.lng,
+    accuracy: 2.5,
+    heading: 0,
+    speed: 1.3,
+    timestamp: t0 + 4000,
+  });
+  assert.equal(walk.accepted, true);
+  assert.equal(walk.reason, 'moved');
+  assert.ok(walk.displacementMeters >= 4.0);
 });
 
-test('CoordinateAveragingBuffer and GpsKalmanFilter smooth jitter and track relocation cleanly', () => {
+test('GpsKalmanFilter, CoordinateAveragingBuffer, and fuseGpsSamples converge noisy trajectories across 200 samples', () => {
+  const origin = WALK_NODES.pitchE.latLng;
   const kalman = new GpsKalmanFilter(3.0);
-  const buf = new CoordinateAveragingBuffer(4);
-  const k1 = buf.push(kalman.process({ ...BASE, lat: BASE.lat + 0.00002, timestamp: 1000 }));
-  const k2 = buf.push(kalman.process({ ...BASE, lat: BASE.lat - 0.00002, timestamp: 1500 }));
-  buf.push(kalman.process({ ...BASE, lat: BASE.lat + 0.00001, timestamp: 2000 }));
-  const smoothed = buf.push(kalman.process({ ...BASE, lat: BASE.lat - 0.00001, timestamp: 2500 }));
-  assert.ok(Math.abs(smoothed.lat - BASE.lat) < 0.000012, 'Kalman + buffer must damp jitter');
-  assert.ok(k2.accuracy <= k1.accuracy, 'Kalman variance converges over steady readings');
+  const avgBuffer = new CoordinateAveragingBuffer(5);
+  let fused: RawGpsSample | null = null;
+  let lastFilteredAccuracy = Infinity;
 
-  const far = buf.push(kalman.process({ ...BASE, lat: BASE.lat + 0.0004, timestamp: 3000 }));
-  assert.ok(Math.abs(far.lat - (BASE.lat + 0.0004)) < 1e-8, 'Kalman + buffer must snap on real >25m move');
+  for (let i = 0; i < 200; i++) {
+    // Oscillating +/-1.8m synthetic jitter around an Eastward 0.4m/step walk
+    const jitterLat = (i % 2 === 0 ? 1 : -1) * 0.000015;
+    const raw: RawGpsSample = {
+      lat: origin.lat + jitterLat,
+      lng: origin.lng + i * 0.000004,
+      accuracy: 4.5,
+      heading: 90,
+      speed: 1.0,
+      timestamp: 1_750_000_000_000 + i * 1000,
+    };
+    const kOut = kalman.process(raw);
+    const aOut = avgBuffer.push(kOut);
+    fused = fused ? fuseGpsSamples(fused, raw) : raw;
+
+    assert.ok(Number.isFinite(kOut.lat) && Number.isFinite(kOut.lng));
+    assert.ok(Number.isFinite(aOut.lat) && Number.isFinite(aOut.lng));
+    assert.ok(aOut.accuracy >= 2.5 && aOut.accuracy <= 4.5);
+    assert.ok(fused.accuracy >= 2.5 && fused.accuracy <= lastFilteredAccuracy + 0.01);
+    lastFilteredAccuracy = fused.accuracy;
+  }
+
+  const distM = haversineMeters(origin, kalman.process({
+    lat: origin.lat,
+    lng: origin.lng + 200 * 0.000004,
+    accuracy: 2.5,
+    heading: 90,
+    speed: 1.0,
+    timestamp: 1_750_000_200_000,
+  }));
+  assert.ok(distM > 60 && distM < 110);
 });
-

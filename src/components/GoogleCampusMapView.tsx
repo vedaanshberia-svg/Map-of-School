@@ -85,7 +85,7 @@ function renderPlaceIcon(place: CampusPlace) {
   if (place.id === 'spot-simulation' || place.id === 'spot-simulation-pathway') {
     return <Cpu className="h-3.5 w-3.5 shrink-0" />;
   }
-  if (place.id === 'spot-puppet-show' || place.id === 'spot-auditorium') {
+  if (place.id === 'spot-puppet-show' || place.id === 'spot-stageshow') {
     return <Clapperboard className="h-3.5 w-3.5 shrink-0" />;
   }
   if (place.id === 'spot-ensemble') {

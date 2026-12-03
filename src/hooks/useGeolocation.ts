@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { localToLatLng, pxToLocal } from '../data/campusGeometry';
 import {
   CoordinateAveragingBuffer,
   GpsKalmanFilter,
   filterGpsSample,
   type RawGpsSample,
 } from '../utils/gpsFilter';
+import { fuseDirectionalHeading } from '../utils/navigationEngine';
 
 export type GeolocationSource = 'gps' | 'network';
 
@@ -13,6 +13,8 @@ export interface LiveGpsPosition {
   lat: number;
   lng: number;
   accuracy: number;
+  /** Raw sensor-reported accuracy before smoothing (used for strict <=3m arrival gating) */
+  rawAccuracy: number;
   heading: number | null;
   speed: number | null;
   timestamp: number;
@@ -38,30 +40,26 @@ interface CompassDeviceOrientationEvent extends DeviceOrientationEvent {
   webkitCompassHeading?: number;
 }
 
+interface DeviceOrientationConstructorWithPermission {
+  requestPermission?: () => Promise<'granted' | 'denied'>;
+}
+
 const HIGH_PRECISION_WATCH_OPTIONS: PositionOptions = {
   enableHighAccuracy: true,
-  timeout: 5000,
+  timeout: 10000,
   maximumAge: 0,
 };
 
-const wetGardenEastLatLng = localToLatLng(pxToLocal(1180, 446));
-
 export function useGeolocation(): UseGeolocationReturn {
-  const [status, setStatus] = useState<GeolocationStatus>('granted');
-  const [position, setPosition] = useState<LiveGpsPosition | null>({
-    lat: wetGardenEastLatLng.lat,
-    lng: wetGardenEastLatLng.lng,
-    accuracy: 8,
-    heading: null,
-    speed: null,
-    timestamp: Date.now(),
-    source: 'gps',
-  });
+  const [status, setStatus] = useState<GeolocationStatus>('idle');
+  const [position, setPosition] = useState<LiveGpsPosition | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
   const watchIdRef = useRef<number | null>(null);
   const startedRef = useRef(false);
   const networkFallbackTriedRef = useRef(false);
   const compassHeadingRef = useRef<number | null>(null);
+  const currentHeadingRef = useRef<number | null>(null);
   const lastAcceptedSampleRef = useRef<RawGpsSample | null>(null);
   const kalmanFilterRef = useRef<GpsKalmanFilter>(new GpsKalmanFilter(3.0));
   const averagingBufferRef = useRef<CoordinateAveragingBuffer>(new CoordinateAveragingBuffer(5));
@@ -77,25 +75,33 @@ export function useGeolocation(): UseGeolocationReturn {
   }, []);
 
   const applySample = useCallback(
-    (incoming: RawGpsSample, source: GeolocationSource) => {
+    (incoming: RawGpsSample, rawAccuracy: number, source: GeolocationSource) => {
       const result = filterGpsSample(lastAcceptedSampleRef.current, incoming);
+      const fusedHeading = fuseDirectionalHeading({
+        currentHeadingDeg: currentHeadingRef.current,
+        compassHeadingDeg: compassHeadingRef.current,
+        gpsCourseDeg: incoming.heading,
+        speedMps: incoming.speed,
+        displacementMeters: result.displacementMeters,
+      });
+      currentHeadingRef.current = fusedHeading;
+
       if (!result.accepted) {
         if (result.reason === 'stationary-suppressed') {
-          const prevAcc = lastAcceptedSampleRef.current?.accuracy ?? result.sample.accuracy;
           lastAcceptedSampleRef.current = result.sample;
           setStatus('granted');
           setErrorMessage(null);
-          if (result.sample.accuracy <= prevAcc - 0.5) {
-            setPosition({
-              lat: result.sample.lat,
-              lng: result.sample.lng,
-              accuracy: result.sample.accuracy,
-              heading: result.sample.heading,
-              speed: result.sample.speed,
-              timestamp: result.sample.timestamp,
+          setPosition((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              rawAccuracy,
+              accuracy: Math.min(prev.accuracy, result.sample.accuracy),
+              heading: fusedHeading ?? prev.heading,
+              timestamp: incoming.timestamp,
               source,
-            });
-          }
+            };
+          });
         }
         return;
       }
@@ -109,7 +115,8 @@ export function useGeolocation(): UseGeolocationReturn {
         lat: smoothed.lat,
         lng: smoothed.lng,
         accuracy: smoothed.accuracy,
-        heading: smoothed.heading,
+        rawAccuracy,
+        heading: fusedHeading ?? smoothed.heading,
         speed: smoothed.speed,
         timestamp: smoothed.timestamp,
         source,
@@ -121,6 +128,7 @@ export function useGeolocation(): UseGeolocationReturn {
   const applyGpsFix = useCallback(
     (pos: GeolocationPosition) => {
       const now = Date.now();
+      const rawAcc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 18;
       const nativeHeading =
         pos.coords.heading !== null && Number.isFinite(pos.coords.heading)
           ? pos.coords.heading
@@ -128,13 +136,13 @@ export function useGeolocation(): UseGeolocationReturn {
       const incoming: RawGpsSample = {
         lat: pos.coords.latitude,
         lng: pos.coords.longitude,
-        accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 12,
+        accuracy: rawAcc,
         heading: nativeHeading ?? compassHeadingRef.current,
         speed:
           pos.coords.speed !== null && Number.isFinite(pos.coords.speed) ? pos.coords.speed : null,
         timestamp: pos.timestamp || now,
       };
-      applySample(incoming, 'gps');
+      applySample(incoming, rawAcc, 'gps');
     },
     [applySample],
   );
@@ -156,15 +164,17 @@ export function useGeolocation(): UseGeolocationReturn {
         typeof data.lng === 'number' &&
         Number.isFinite(data.lng)
       ) {
+        const netAcc = typeof data.accuracy === 'number' ? data.accuracy : 120;
         applySample(
           {
             lat: data.lat,
             lng: data.lng,
-            accuracy: typeof data.accuracy === 'number' ? data.accuracy : 45,
+            accuracy: netAcc,
             heading: compassHeadingRef.current,
             speed: null,
             timestamp: Date.now(),
           },
+          netAcc,
           'network',
         );
       }
@@ -178,67 +188,73 @@ export function useGeolocation(): UseGeolocationReturn {
       if (err.code === err.PERMISSION_DENIED) {
         clearExistingWatch();
         setStatus('denied');
-        setErrorMessage('Allow precise device location in browser/OS settings.');
-      } else if (err.code === err.TIMEOUT || err.code === err.POSITION_UNAVAILABLE) {
+        setErrorMessage('Precise device GPS permission denied. Enable location access to track movement.');
+      } else if (err.code === err.POSITION_UNAVAILABLE || err.code === err.TIMEOUT) {
+        setStatus((prev) => (prev === 'idle' || prev === 'prompting' ? 'error' : prev));
+        setErrorMessage('GPS signal weak or timed out — move outdoors under open sky.');
         void tryNetworkFallback();
       }
     },
     [clearExistingWatch, tryNetworkFallback],
   );
 
-  const startWatchOnce = useCallback(() => {
+  const beginWatch = useCallback(() => {
     if (startedRef.current) return;
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
       setStatus('unavailable');
-      setErrorMessage('Geolocation is not supported by this browser.');
-      void tryNetworkFallback();
+      setErrorMessage('Device geolocation is not supported in this browser.');
       return;
     }
 
     startedRef.current = true;
-    navigator.geolocation.getCurrentPosition(
-      applyGpsFix,
-      handleGpsError,
-    );
+    navigator.geolocation.getCurrentPosition(applyGpsFix, handleGpsError, HIGH_PRECISION_WATCH_OPTIONS);
     watchIdRef.current = navigator.geolocation.watchPosition(
       applyGpsFix,
       handleGpsError,
+      HIGH_PRECISION_WATCH_OPTIONS,
     );
-  }, [applyGpsFix, handleGpsError, tryNetworkFallback]);
+  }, [applyGpsFix, handleGpsError]);
 
   const requestPreciseLocation = useCallback(() => {
     if (typeof navigator === 'undefined') return;
 
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => {
-        // Microphone permission handled
-      });
+    // Request iOS Safari compass orientation permission cleanly from user gesture if present
+    const doCtor = (typeof DeviceOrientationEvent !== 'undefined'
+      ? DeviceOrientationEvent
+      : undefined) as unknown as DeviceOrientationConstructorWithPermission | undefined;
+    if (doCtor && typeof doCtor.requestPermission === 'function') {
+      void doCtor.requestPermission().catch(() => {});
     }
 
     if (!('geolocation' in navigator)) {
       setStatus('unavailable');
-      setErrorMessage('Geolocation is not supported by this browser.');
-      void tryNetworkFallback();
+      setErrorMessage('Device geolocation is not supported in this browser.');
       return;
     }
 
     setStatus('prompting');
     setErrorMessage(null);
-
-    navigator.geolocation.getCurrentPosition(
-      applyGpsFix,
-      handleGpsError,
-      HIGH_PRECISION_WATCH_OPTIONS,
-    );
-
-    if (watchIdRef.current === null) {
-      startedRef.current = false;
-      startWatchOnce();
-    }
-  }, [applyGpsFix, handleGpsError, startWatchOnce, tryNetworkFallback]);
+    clearExistingWatch();
+    beginWatch();
+  }, [beginWatch, clearExistingWatch]);
 
   useEffect(() => {
-    startWatchOnce();
+    // Only auto-start watchPosition if browser already granted permission (never fake coordinates!)
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: 'geolocation' })
+        .then((res) => {
+          if (res.state === 'granted') {
+            beginWatch();
+          } else if (res.state === 'denied') {
+            setStatus('denied');
+            setErrorMessage('Precise GPS location is blocked in browser settings.');
+          }
+        })
+        .catch(() => {
+          // Permissions API unsupported -> remain 'idle' until user clicks Enable Live GPS
+        });
+    }
 
     const handleOrientation = (ev: Event) => {
       const event = ev as CompassDeviceOrientationEvent;
@@ -249,44 +265,42 @@ export function useGeolocation(): UseGeolocationReturn {
       ) {
         heading = event.webkitCompassHeading;
       } else if (
-        event.absolute === true &&
+        (ev.type === 'deviceorientationabsolute' || event.absolute === true) &&
         typeof event.alpha === 'number' &&
         Number.isFinite(event.alpha)
       ) {
         heading = (360 - event.alpha) % 360;
       }
       if (heading === null) return;
-      const normalized = ((heading % 360) + 360) % 360;
-      compassHeadingRef.current = normalized;
+      const fused = fuseDirectionalHeading({
+        currentHeadingDeg: currentHeadingRef.current,
+        compassHeadingDeg: heading,
+        gpsCourseDeg: null,
+        speedMps: null,
+        displacementMeters: 0,
+      });
+      compassHeadingRef.current = ((heading % 360) + 360) % 360;
+      currentHeadingRef.current = fused;
+
       setPosition((prev) => {
         if (!prev) return prev;
-        return { ...prev, heading: normalized };
+        return { ...prev, heading: fused };
       });
     };
 
     if (typeof window !== 'undefined') {
       window.addEventListener('deviceorientationabsolute', handleOrientation, true);
+      window.addEventListener('deviceorientation', handleOrientation, true);
     }
 
-    const highFreqPollInterval = window.setInterval(() => {
-      if (typeof navigator === 'undefined' || !navigator.geolocation) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (!startedRef.current) return;
-      navigator.geolocation.getCurrentPosition(
-        applyGpsFix,
-        () => {},
-        HIGH_PRECISION_WATCH_OPTIONS,
-      );
-    }, 1500);
-
     return () => {
-      window.clearInterval(highFreqPollInterval);
       clearExistingWatch();
       if (typeof window !== 'undefined') {
         window.removeEventListener('deviceorientationabsolute', handleOrientation, true);
+        window.removeEventListener('deviceorientation', handleOrientation, true);
       }
     };
-  }, [applyGpsFix, clearExistingWatch, startWatchOnce]);
+  }, [beginWatch, clearExistingWatch]);
 
   return {
     status,

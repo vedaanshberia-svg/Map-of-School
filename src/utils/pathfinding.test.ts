@@ -32,6 +32,7 @@ import {
   findUserCampusContext,
   formatDistance,
   formatDistanceKm,
+  getCampusWalkwayNetworkSegments,
   haversineDistanceMeters,
   isOnCampus,
   isPointInsidePolygon,
@@ -121,6 +122,10 @@ test('layout has Basketball Court=Thrift Store, Gray Plaza=Simulation Area, seco
     const isOldBlockCourtyardEdge =
       (uId === 's1' && vId === 'fc') ||
       (uId === 'fc' && vId === 's1') ||
+      (uId === 's1' && vId === 'pitchSE') ||
+      (uId === 'pitchSE' && vId === 's1') ||
+      (uId === 'pitchSE' && vId === 'pitchE') ||
+      (uId === 'pitchE' && vId === 'pitchSE') ||
       (uId === 'Aent' && vId === 'Ain') ||
       (uId === 'Ain' && vId === 'Aent') ||
       (uId === 'Ain' && vId === 'puppetStage') ||
@@ -228,7 +233,7 @@ test('layout has Basketball Court=Thrift Store, Gray Plaza=Simulation Area, seco
   assert.equal(CAMPUS_PLACES.some((p) => /barricad/i.test(p.description)), false);
 });
 
-test('shortest path reaches all 15 Zephyr 2026 venues including Mime Show, Live Music, Puppet Show, Auditorium, and Dispersal Area (no New Building marker)', () => {
+test('shortest path reaches all 15 Zephyr 2026 venues including Mime Show, Live Music, Puppet Show, Stage Show, Red Registration Desk, East Dispersal Area, and Red Entry & Dispersal (no Auditorium or New Building marker)', () => {
   const requiredNames = [
     'Food Stalls',
     'Puppet Show',
@@ -240,15 +245,22 @@ test('shortest path reaches all 15 Zephyr 2026 venues including Mime Show, Live 
     'Dark Room',
     'Art Gallery Walk',
     'Registration Desk',
+    'Red Registration Desk',
     'Mime Show',
     'Stage Show',
     'Dispersal Area',
+    'Red Entry & Dispersal',
   ];
   assert.equal(CAMPUS_PLACES.length, 15, 'Expected 15 selectable Zephyr venues');
   assert.equal(
     CAMPUS_PLACES.some((p) => /new building|new academic block/i.test(p.name)),
     false,
     'No item marker may display "New Building"',
+  );
+  assert.equal(
+    CAMPUS_PLACES.some((p) => /auditorium/i.test(p.name)),
+    false,
+    'No item marker may display "Auditorium"',
   );
   for (const name of requiredNames) {
     assert.ok(
@@ -263,7 +275,12 @@ test('shortest path reaches all 15 Zephyr 2026 venues including Mime Show, Live 
     assert.ok(route.estimatedWalkMinutes >= 1);
     assert.ok(route.campusPathLatLng.length >= 2);
     assert.equal(route.nodeSequence[0], 'gate');
-    if (place.id !== 'spot-parking' && place.id !== 'spot-simulation-pathway' && place.id !== 'spot-dark-room') {
+    if (
+      place.id !== 'spot-parking' &&
+      place.id !== 'spot-simulation-pathway' &&
+      place.id !== 'spot-dark-room' &&
+      place.id !== 'spot-registration-desk-red'
+    ) {
       assert.equal(route.nodeSequence.includes('s1'), false, `Route to ${place.name} must not traverse dispersal bay`);
       assert.equal(route.nodeSequence.includes('s2'), false, `Route to ${place.name} must not traverse dispersal bay`);
     }
@@ -289,9 +306,64 @@ test('shortest path reaches all 15 Zephyr 2026 venues including Mime Show, Live 
   assert.equal(simPathRoute.targetName, 'Simulation Area (Block Pathway)');
   assert.equal(simPathRoute.isOffCampus, false);
 
-  const auditoriumRoute = findShortestCampusPath(WALK_NODES.gate.latLng, 'spot-auditorium');
-  assert.equal(auditoriumRoute.targetName, 'Auditorium');
-  assert.equal(auditoriumRoute.entranceNodeId, 'Gent');
+  const stageShowRoute = findShortestCampusPath(WALK_NODES.gate.latLng, 'spot-stageshow');
+  assert.equal(stageShowRoute.targetName, 'Stage Show');
+  assert.equal(stageShowRoute.entranceNodeId, 'Gent');
+
+  const redRegRoute = findShortestCampusPath(WALK_NODES.gate.latLng, 'spot-registration-desk-red');
+  assert.equal(redRegRoute.targetName, 'Registration Desk (Red Route)');
+  assert.equal(redRegRoute.entranceNodeId, 'regRed');
+
+  const customRedLocal = {
+    x: WALK_NODES.oldFrontAve.local.x - 4,
+    z: WALK_NODES.oldFrontAve.local.z,
+  };
+  const customRedRoute = findShortestCampusPath(WALK_NODES.gate.latLng, 'spot-registration-desk-red', {
+    redDeskLocal: customRedLocal,
+  });
+  assert.ok(customRedRoute.totalMeters > 0);
+  const customFinal = customRedRoute.campusPathLatLng[customRedRoute.campusPathLatLng.length - 1];
+  assert.ok(haversineDistanceMeters(customFinal, localToLatLng(customRedLocal)) < 0.5);
+
+  // Red map originates from South Driveway Red Entry (s2) both pre-GPS and off-campus
+  const redEntryRoute = findShortestCampusPath(null, 'spot-registration-desk-red', {
+    routeMode: 'red',
+  });
+  assert.equal(redEntryRoute.nodeSequence[0], 's2');
+  assert.equal(redEntryRoute.nodeSequence[redEntryRoute.nodeSequence.length - 1], 'regRed');
+
+  const farOff = projectGpsToCampusWorld(26.1445, 91.7362);
+  assert.equal(farOff.onCampus, false);
+  const redOffRoute = findShortestCampusPath(
+    { lat: 26.1445, lng: 91.7362 },
+    'spot-registration-desk-red',
+    { routeMode: 'red' },
+  );
+  assert.equal(redOffRoute.nodeSequence[0], 's2');
+  assert.equal(redOffRoute.steps[0].instruction.includes('Red Campus Entry'), true);
+  assert.ok(haversineDistanceMeters(redOffRoute.approachPathLatLng[1], WALK_NODES.s2.latLng) < 0.5);
+
+  // Green & Blue disperse to East Main Gate Forecourt (fc) from Stage Show without cutting through s1/s2
+  const greenDispersalFromStage = findShortestCampusPath(
+    WALK_NODES.Gent.latLng,
+    'spot-dispersal-east',
+    { routeMode: 'green' },
+  );
+  assert.equal(greenDispersalFromStage.entranceNodeId, 'fc');
+  assert.equal(greenDispersalFromStage.nodeSequence.includes('s1'), false);
+  assert.equal(greenDispersalFromStage.nodeSequence.includes('s2'), false);
+
+  // Red disperses back to South Driveway Red Entry & Dispersal (s2) from Stage Show
+  const redDispersalFromStage = findShortestCampusPath(
+    WALK_NODES.Gent.latLng,
+    'spot-parking',
+    { routeMode: 'red' },
+  );
+  assert.equal(redDispersalFromStage.entranceNodeId, 's2');
+
+  const segments = getCampusWalkwayNetworkSegments();
+  assert.ok(segments.length >= WALK_EDGES.length - 1);
+  assert.ok(segments.every((seg) => seg.edgeId.includes('--') && Number.isFinite(seg.from.x)));
 });
 
 test('strict geofence accurately separates inside vs outside extended school boundary', () => {

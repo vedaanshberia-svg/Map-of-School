@@ -27,7 +27,7 @@ export interface CampusTexturePack {
   liveMusicSignMap: THREE.CanvasTexture;
   puppetSignMap: THREE.CanvasTexture;
   auditoriumSignMap: THREE.CanvasTexture;
-  blueRegSignMap: THREE.CanvasTexture;
+  redRegSignMap: THREE.CanvasTexture;
   solarPanelMap: THREE.CanvasTexture;
   personFigureMaps: THREE.CanvasTexture[];
   contactShadowMap: THREE.CanvasTexture;
@@ -772,22 +772,22 @@ export function createCampusTextures(maxAnisotropy: number): CampusTexturePack {
     }),
   );
 
-  // 11f. Blue Registration Desk Signboard (Stage Show – Dark Room Pathway)
-  const [blueRegCanvas, blueRegCtx] = makeCanvas(512, 192);
-  blueRegCtx.fillStyle = '#0f172a';
-  blueRegCtx.fillRect(0, 0, 512, 192);
-  blueRegCtx.strokeStyle = '#38bdf8';
-  blueRegCtx.lineWidth = 8;
-  blueRegCtx.strokeRect(10, 10, 492, 172);
-  blueRegCtx.fillStyle = '#f0f9ff';
-  blueRegCtx.font = 'bold 44px Georgia, serif';
-  blueRegCtx.textAlign = 'center';
-  blueRegCtx.fillText('REGISTRATION', 256, 90);
-  blueRegCtx.fillStyle = '#7dd3fc';
-  blueRegCtx.font = '600 22px system-ui, sans-serif';
-  blueRegCtx.fillText('BLUE ROUTE · CENTRAL PATHWAY', 256, 142);
-  const blueRegSignMap = track(
-    configureTexture(blueRegCanvas, {
+  // 11f. Group B Red Registration Desk Signboard (Old-New Pathway in front of Simulation Area)
+  const [redRegCanvas, redRegCtx] = makeCanvas(512, 192);
+  redRegCtx.fillStyle = '#290a0d';
+  redRegCtx.fillRect(0, 0, 512, 192);
+  redRegCtx.strokeStyle = '#ef4444';
+  redRegCtx.lineWidth = 8;
+  redRegCtx.strokeRect(10, 10, 492, 172);
+  redRegCtx.fillStyle = '#fff1f2';
+  redRegCtx.font = 'bold 42px Georgia, serif';
+  redRegCtx.textAlign = 'center';
+  redRegCtx.fillText('REGISTRATION', 256, 88);
+  redRegCtx.fillStyle = '#fca5a5';
+  redRegCtx.font = '600 21px system-ui, sans-serif';
+  redRegCtx.fillText('GROUP B (RED) · SIMULATION FRONT', 256, 142);
+  const redRegSignMap = track(
+    configureTexture(redRegCanvas, {
       colorSpace: THREE.SRGBColorSpace,
       anisotropy: maxAnisotropy,
     }),
@@ -974,7 +974,7 @@ export function createCampusTextures(maxAnisotropy: number): CampusTexturePack {
     liveMusicSignMap,
     puppetSignMap,
     auditoriumSignMap,
-    blueRegSignMap,
+    redRegSignMap,
     solarPanelMap,
     personFigureMaps,
     contactShadowMap,

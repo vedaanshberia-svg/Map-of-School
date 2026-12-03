@@ -469,14 +469,16 @@ export function resolveTargetEntrances(targetId: string): {
     };
   }
   if (
+    targetId === 'spot-stageshow' ||
     targetId === 'spot-auditorium' ||
     targetId === 'bldg-G' ||
     targetId === 'G' ||
-    targetId === 'auditorium'
+    targetId === 'auditorium' ||
+    targetId === 'stageshow'
   ) {
-    const p = CAMPUS_PLACES.find((x) => x.id === 'spot-auditorium');
+    const p = CAMPUS_PLACES.find((x) => x.id === 'spot-stageshow');
     return {
-      targetName: 'Auditorium',
+      targetName: 'Stage Show',
       entranceNodeIds: ['Gent'],
       markerLocal: p?.local ?? null,
     };
@@ -497,10 +499,26 @@ export function resolveTargetEntrances(targetId: string): {
       markerLocal: p?.local ?? null,
     };
   }
+  if (targetId === 'spot-registration-desk-red' || targetId === 'reg-red') {
+    const p = CAMPUS_PLACES.find((x) => x.id === 'spot-registration-desk-red');
+    return {
+      targetName: 'Registration Desk (Red Route)',
+      entranceNodeIds: ['regRed'],
+      markerLocal: p?.local ?? WALK_NODES.regRed.local,
+    };
+  }
+  if (targetId === 'spot-dispersal-east' || targetId === 'dispersal-east') {
+    const p = CAMPUS_PLACES.find((x) => x.id === 'spot-dispersal-east');
+    return {
+      targetName: 'Dispersal Area',
+      entranceNodeIds: ['fc', 'gate'],
+      markerLocal: p?.local ?? WALK_NODES.fc.local,
+    };
+  }
   if (targetId === 'spot-parking' || targetId === 'origin-car-area' || targetId === 'parking') {
     const p = CAMPUS_PLACES.find((x) => x.id === 'spot-parking');
     return {
-      targetName: 'Dispersal Area',
+      targetName: 'Red Entry & Dispersal',
       entranceNodeIds: ['s2', 's1', 'southCorner'],
       markerLocal: p?.local ?? null,
     };
@@ -544,12 +562,85 @@ export function resolveTargetEntrances(targetId: string): {
   };
 }
 
+export function getCampusWalkwayNetworkSegments(): Array<{
+  edgeId: string;
+  from: LocalPoint;
+  to: LocalPoint;
+}> {
+  const result: Array<{ edgeId: string; from: LocalPoint; to: LocalPoint }> = [];
+  for (const [u, v] of WALK_EDGES) {
+    if (!WALK_NODES[u] || !WALK_NODES[v]) continue;
+    result.push({
+      edgeId: `${u}--${v}`,
+      from: WALK_NODES[u].local,
+      to: WALK_NODES[v].local,
+    });
+  }
+  return result;
+}
+
 export function findShortestCampusPath(
   userLatLng: LatLng | null,
   targetId: string,
-  options?: { originNodeId?: string },
+  options?: {
+    originNodeId?: string;
+    redDeskLocal?: LocalPoint | null;
+    routeMode?: 'green' | 'red' | 'blue';
+  },
 ): ComputedCampusRoute {
-  const { targetName, entranceNodeIds, markerLocal } = resolveTargetEntrances(targetId);
+  const resolved = resolveTargetEntrances(targetId);
+  const customRedLocal =
+    targetId === 'spot-registration-desk-red' && options?.redDeskLocal
+      ? options.redDeskLocal
+      : null;
+
+  const targetName = resolved.targetName;
+  const markerLocal = customRedLocal ?? resolved.markerLocal;
+
+  // Build effective adjacency map; if Red desk has custom admin coordinates, inject a virtual destination node
+  const activeAdj: AdjacencyMap = {};
+  const restrictCarBayEntry = options?.routeMode !== 'red' && targetId !== 'spot-parking';
+  for (const [k, list] of Object.entries(BASE_ADJ)) {
+    activeAdj[k] = restrictCarBayEntry && k === 'southCorner'
+      ? list.filter((e) => e.to !== 's2').map((e) => ({ ...e }))
+      : list.map((e) => ({ ...e }));
+  }
+
+  let entranceNodeIds = resolved.entranceNodeIds;
+  let virtualDestLocal: LocalPoint | null = null;
+  const virtualDestId = '__red_reg_custom__';
+
+  if (customRedLocal) {
+    const destSnap = findNearestWalkwaySnap(customRedLocal);
+    const [du, dv] = destSnap.edge;
+    const distU = localDistance(destSnap.projectedLocal, WALK_NODES[du].local);
+    const distV = localDistance(destSnap.projectedLocal, WALK_NODES[dv].local);
+    activeAdj[virtualDestId] = [
+      { to: du, weight: distU },
+      { to: dv, weight: distV },
+    ];
+    activeAdj[du].push({ to: virtualDestId, weight: distU });
+    activeAdj[dv].push({ to: virtualDestId, weight: distV });
+    entranceNodeIds = [virtualDestId];
+    virtualDestLocal = destSnap.projectedLocal;
+  }
+
+  const getNodeMeta = (id: string): { id: string; label: string; local: LocalPoint; latLng: LatLng } => {
+    if (id === virtualDestId && virtualDestLocal) {
+      return {
+        id: virtualDestId,
+        label: 'Registration Desk (Red Route Walkway)',
+        local: virtualDestLocal,
+        latLng: localToLatLng(virtualDestLocal),
+      };
+    }
+    return {
+      id,
+      label: WALK_NODES[id].label,
+      local: WALK_NODES[id].local,
+      latLng: WALK_NODES[id].latLng,
+    };
+  };
 
   const appendMarkerTail = (
     pathLatLng: LatLng[],
@@ -561,13 +652,14 @@ export function findShortestCampusPath(
     tailMeters: number;
     finalTargetLatLng: LatLng;
   } => {
-    const endNodeLocal = WALK_NODES[endNodeId]?.local ?? points[points.length - 1]?.local;
+    const endNodeMeta = endNodeId in activeAdj ? getNodeMeta(endNodeId) : undefined;
+    const endNodeLocal = endNodeMeta?.local ?? points[points.length - 1]?.local;
     if (!markerLocal || !endNodeLocal) {
       return {
         finalPathLatLng: pathLatLng,
         finalPoints: points,
         tailMeters: 0,
-        finalTargetLatLng: WALK_NODES[endNodeId]?.latLng ?? pathLatLng[pathLatLng.length - 1],
+        finalTargetLatLng: endNodeMeta?.latLng ?? pathLatLng[pathLatLng.length - 1],
       };
     }
     const tailMeters = localDistance(endNodeLocal, markerLocal);
@@ -597,7 +689,8 @@ export function findShortestCampusPath(
     for (const ent of entranceNodeIds) {
       const candidate = runDijkstra(adj, startId, ent);
       if (!candidate) continue;
-      const tail = markerLocal && WALK_NODES[ent] ? localDistance(WALK_NODES[ent].local, markerLocal) : 0;
+      const entLocal = ent in WALK_NODES ? WALK_NODES[ent].local : virtualDestLocal;
+      const tail = markerLocal && entLocal ? localDistance(entLocal, markerLocal) : 0;
       const score = candidate.length + tail;
       if (score < bestScore) {
         bestScore = score;
@@ -610,20 +703,23 @@ export function findShortestCampusPath(
   const userLocal = userLatLng ? latLngToLocal(userLatLng) : null;
   const onCampus = userLocal ? isOnCampus(userLocal, 8) : false;
 
-  // If no on-campus GPS yet and a campus origin override (such as Car Area 's2' or Food Stalls exit 'Ain') is given
-  if (!onCampus && options?.originNodeId && options.originNodeId in WALK_NODES) {
+  const entryNodeId = options?.originNodeId && options.originNodeId in activeAdj
+    ? options.originNodeId
+    : options?.routeMode === 'red'
+      ? 's2'
+      : 'gate';
+  const entryLabel = options?.routeMode === 'red' ? 'Red Campus Entry (South Driveway)' : 'Sanskriti The Gurukul Main Gate';
+
+  // If no on-campus GPS yet and a campus origin override (such as Red Entry 's2' or Food Stalls exit 'Ain') is given
+  if (!onCampus && options?.originNodeId && options.originNodeId in activeAdj) {
     const startId = options.originNodeId;
-    const bestRoute = pickBestEntranceRoute(BASE_ADJ, startId);
+    const bestRoute = pickBestEntranceRoute(activeAdj, startId);
     const nodes = bestRoute?.nodes ?? [startId];
     const baseLen = bestRoute?.length ?? 0;
-    const points = nodes.map((id) => ({
-      id,
-      label: WALK_NODES[id].label,
-      local: WALK_NODES[id].local,
-    }));
+    const points = nodes.map(getNodeMeta);
     const endId = nodes[nodes.length - 1];
     const tail = appendMarkerTail(
-      nodes.map((id) => WALK_NODES[id].latLng),
+      points.map((p) => p.latLng),
       points,
       endId,
     );
@@ -647,19 +743,15 @@ export function findShortestCampusPath(
     };
   }
 
-  // If no GPS yet, compute shortest path starting from the Main Gate
+  // If no GPS yet, compute shortest path starting from the active group's campus entry ('s2' for Red, 'gate' for Green & Blue)
   if (!userLatLng || !userLocal) {
-    const bestRoute = pickBestEntranceRoute(BASE_ADJ, 'gate');
-    const nodes = bestRoute?.nodes ?? ['gate'];
+    const bestRoute = pickBestEntranceRoute(activeAdj, entryNodeId);
+    const nodes = bestRoute?.nodes ?? [entryNodeId];
     const baseLen = bestRoute?.length ?? 0;
-    const points = nodes.map((id) => ({
-      id,
-      label: WALK_NODES[id].label,
-      local: WALK_NODES[id].local,
-    }));
+    const points = nodes.map(getNodeMeta);
     const endId = nodes[nodes.length - 1];
     const tail = appendMarkerTail(
-      nodes.map((id) => WALK_NODES[id].latLng),
+      points.map((p) => p.latLng),
       points,
       endId,
     );
@@ -679,29 +771,29 @@ export function findShortestCampusPath(
       approachPathLatLng: [],
       nodeSequence: nodes,
       steps: buildRouteSteps(tail.finalPoints, targetName, false, 0),
-      snappedStartLatLng: WALK_NODES.gate.latLng,
+      snappedStartLatLng: WALK_NODES[entryNodeId].latLng,
     };
   }
 
   if (!onCampus) {
-    // Route from outside campus -> Main Gate, then Main Gate -> exact venue marker
-    const bestRoute = pickBestEntranceRoute(BASE_ADJ, 'gate');
-    const nodes = bestRoute?.nodes ?? ['gate'];
+    // Route from outside campus -> active group's entry point ('s2' for Red, 'gate' for Green/Blue), then -> exact venue marker
+    const bestRoute = pickBestEntranceRoute(activeAdj, entryNodeId);
+    const nodes = bestRoute?.nodes ?? [entryNodeId];
     const baseCampusMeters = bestRoute?.length ?? 0;
-    const approachMeters = haversineDistanceMeters(userLatLng, WALK_NODES.gate.latLng);
+    const approachMeters = haversineDistanceMeters(userLatLng, WALK_NODES[entryNodeId].latLng);
     const endId = nodes[nodes.length - 1];
-    const points = nodes.map((id) => ({
-      id,
-      label: WALK_NODES[id].label,
-      local: WALK_NODES[id].local,
-    }));
+    const points = nodes.map(getNodeMeta);
     const tail = appendMarkerTail(
-      nodes.map((id) => WALK_NODES[id].latLng),
+      points.map((p) => p.latLng),
       points,
       endId,
     );
     const campusMeters = baseCampusMeters + tail.tailMeters;
     const totalMeters = approachMeters + campusMeters;
+    const approachSteps = buildRouteSteps(tail.finalPoints, targetName, true, approachMeters);
+    if (approachSteps.length > 0 && approachMeters > 1) {
+      approachSteps[0].instruction = `Head to ${entryLabel} (${formatDistance(approachMeters)})`;
+    }
 
     return {
       targetId,
@@ -714,10 +806,10 @@ export function findShortestCampusPath(
       approachMeters,
       estimatedWalkMinutes: estimateWalkingMinutes(totalMeters),
       campusPathLatLng: tail.finalPathLatLng,
-      approachPathLatLng: [userLatLng, WALK_NODES.gate.latLng],
+      approachPathLatLng: [userLatLng, WALK_NODES[entryNodeId].latLng],
       nodeSequence: nodes,
-      steps: buildRouteSteps(tail.finalPoints, targetName, true, approachMeters),
-      snappedStartLatLng: WALK_NODES.gate.latLng,
+      steps: approachSteps,
+      snappedStartLatLng: WALK_NODES[entryNodeId].latLng,
     };
   }
 
@@ -725,7 +817,7 @@ export function findShortestCampusPath(
   const snap = findNearestWalkwaySnap(userLocal);
   const [edgeU, edgeV] = snap.edge;
   const virtualAdj: AdjacencyMap = {};
-  for (const [k, list] of Object.entries(BASE_ADJ)) {
+  for (const [k, list] of Object.entries(activeAdj)) {
     virtualAdj[k] = list.map((e) => ({ ...e }));
   }
   const snapId = '__gps_snap__';
@@ -780,8 +872,9 @@ export function findShortestCampusPath(
   if (snap.distanceToWalkway > 1.5) {
     pathLatLng.push(snapLatLng);
   }
-  for (const id of campusNodesOnly) {
-    pathLatLng.push(WALK_NODES[id].latLng);
+  const resolvedStepNodes = campusNodesOnly.map(getNodeMeta);
+  for (const nodeMeta of resolvedStepNodes) {
+    pathLatLng.push(nodeMeta.latLng);
   }
 
   const stepPoints = [
@@ -789,10 +882,10 @@ export function findShortestCampusPath(
     ...(snap.distanceToWalkway > 2
       ? [{ id: snapId, label: 'nearest walkway', local: snap.projectedLocal }]
       : []),
-    ...campusNodesOnly.map((id) => ({
-      id,
-      label: WALK_NODES[id].label,
-      local: WALK_NODES[id].local,
+    ...resolvedStepNodes.map((n) => ({
+      id: n.id,
+      label: n.label,
+      local: n.local,
     })),
   ];
 

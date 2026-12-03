@@ -2,112 +2,105 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WALK_NODES, localToLatLng } from '../data/campusGeometry';
 import {
-  classifySegmentTraffic,
+  classifyZoneOccupancy,
   computeCampusTrafficDensity,
+  getCampusTrafficZones,
   type VisitorTelemetrySample,
 } from './trafficDensity';
 
-test('small crowds such as 5 people never turn any path yellow or red', () => {
-  const now = 1_700_000_000_000;
-  const darkSpot = WALK_NODES.darkRoomEnt.latLng;
-  const fiveVisitors: VisitorTelemetrySample[] = Array.from({ length: 5 }, (_, i) => ({
-    sessionId: `v-${i}`,
-    lat: darkSpot.lat,
-    lng: darkSpot.lng,
-    updatedAt: now,
-  }));
-
-  const snapshot = computeCampusTrafficDensity(fiveVisitors, now);
-  assert.equal(snapshot.totalActiveVisitors, 5);
-  assert.equal(snapshot.hotspots.length, 0);
-  assert.ok(
-    snapshot.segments.every((s) => s.level === 'blue'),
-    'All paths must remain blue when only 5 people are active',
-  );
+test('classifyZoneOccupancy strictly assigns only 3 colors (blue <50%, yellow 50-84%, red >=85%) across 300 percentages', () => {
+  for (let pct = 0; pct <= 150; pct++) {
+    const cap = 100;
+    const { level, occupancyPercent } = classifyZoneOccupancy(pct, cap);
+    assert.equal(occupancyPercent, pct);
+    if (pct >= 85) {
+      assert.equal(level, 'red', `Expected red at ${pct}%`);
+    } else if (pct >= 50) {
+      assert.equal(level, 'yellow', `Expected yellow at ${pct}%`);
+    } else {
+      assert.equal(level, 'blue', `Expected blue at ${pct}%`);
+    }
+    assert.ok(['blue', 'yellow', 'red'].includes(level));
+  }
 });
 
-test('proportional density scales cleanly for 5,000 active visitors with clear yellow & red thresholds', () => {
-  const now = 1_700_000_000_000;
-  const nodes = Object.values(WALK_NODES);
+test('computeCampusTrafficDensity isolates group filters, supports custom Red Desk & capacity overrides, and leaks zero individual PII', () => {
+  const now = 1_750_000_000_000;
+  const stageShowLatLng = localToLatLng(WALK_NODES.Gent.local);
+  const yogaLatLng = localToLatLng(WALK_NODES.postFieldSouth.local);
+  const redRegLatLng = localToLatLng(WALK_NODES.regRed.local);
+
   const samples: VisitorTelemetrySample[] = [];
-
-  // Spread 4,400 visitors across campus pathways, then concentrate 600 at Food Stalls / Simulation Pathway
-  for (let i = 0; i < 4400; i++) {
-    const n = nodes[i % nodes.length];
+  // 20 Group A devices at Yoga Pavilion, 40 Group B devices at Red Reg Desk, 50 Group C devices at Stage Show
+  for (let i = 0; i < 20; i++) {
     samples.push({
-      sessionId: `spread-${i}`,
-      lat: n.latLng.lat,
-      lng: n.latLng.lng,
-      updatedAt: now,
+      sessionId: `secret-sess-A-${i}`,
+      lat: yogaLatLng.lat,
+      lng: yogaLatLng.lng,
+      group: 'A',
+      updatedAt: now - 2000,
     });
   }
-
-  const crowdPt = localToLatLng({
-    x: (WALK_NODES.simPathway.local.x + WALK_NODES.oldRightAve.local.x) / 2,
-    z: WALK_NODES.simPathway.local.z,
+  for (let i = 0; i < 40; i++) {
+    samples.push({
+      sessionId: `secret-sess-B-${i}`,
+      lat: redRegLatLng.lat,
+      lng: redRegLatLng.lng,
+      group: 'B',
+      updatedAt: now - 3000,
+    });
+  }
+  for (let i = 0; i < 50; i++) {
+    samples.push({
+      sessionId: `secret-sess-C-${i}`,
+      lat: stageShowLatLng.lat,
+      lng: stageShowLatLng.lng,
+      group: 'C',
+      updatedAt: now - 1000,
+    });
+  }
+  // Stale session (>45s old) & off-campus session must be excluded
+  samples.push({
+    sessionId: 'stale-1',
+    lat: yogaLatLng.lat,
+    lng: yogaLatLng.lng,
+    group: 'A',
+    updatedAt: now - 60_000,
   });
-  for (let i = 0; i < 600; i++) {
-    samples.push({
-      sessionId: `crowd-${i}`,
-      lat: crowdPt.lat,
-      lng: crowdPt.lng,
-      updatedAt: now,
-    });
-  }
+  samples.push({
+    sessionId: 'off-campus-1',
+    lat: 26.1445,
+    lng: 91.7362,
+    group: 'A',
+    updatedAt: now - 1000,
+  });
 
-  const snapshot = computeCampusTrafficDensity(samples, now);
-  assert.equal(snapshot.totalActiveVisitors, 5000);
+  const allSnap = computeCampusTrafficDensity(samples, now, 45_000, {
+    filterGroup: 'all',
+    zoneCapacities: { 'zone-red-registration': 45 }, // 40/45 = 89% -> red!
+  });
+  assert.equal(allSnap.totalActiveVisitors, 110);
+  assert.deepEqual(allSnap.groupCounts, { A: 20, B: 40, C: 50 });
 
-  const hotSeg = snapshot.segments.find((s) => s.edgeId === 'oldRightAve--simPathway');
-  assert.ok(hotSeg, 'Expected oldRightAve--simPathway segment');
-  assert.equal(hotSeg.level, 'red', '600 concentrated visitors out of 5,000 must turn that segment red');
+  const redRegZone = allSnap.zones.find((z) => z.zoneId === 'zone-red-registration')!;
+  assert.equal(redRegZone.activeDevices, 40);
+  assert.equal(redRegZone.level, 'red');
 
-  const quietSegs = snapshot.segments.filter((s) => s.level === 'blue');
-  assert.ok(quietSegs.length > 0, 'Uncongested paths must remain blue');
-});
+  // Group B filter isolates only Group B count without erasing overall groupCounts summary
+  const onlyBSnap = computeCampusTrafficDensity(samples, now, 45_000, {
+    filterGroup: 'B',
+  });
+  assert.equal(onlyBSnap.totalActiveVisitors, 40);
+  assert.equal(onlyBSnap.zones.find((z) => z.zoneId === 'zone-stage-show')!.activeDevices, 0);
 
-test('classifySegmentTraffic enforces exact 4-color proportions for 100, 3600, 6000, and 10000 active visitors', () => {
-  assert.equal(classifySegmentTraffic(50, 100, 20), 'red', '50 out of 100 people in one place must be red');
-  assert.equal(classifySegmentTraffic(25, 100, 20), 'brown', '25 out of 100 people in one place must be brown');
-  assert.equal(classifySegmentTraffic(14, 100, 20), 'yellow', '14 out of 100 people in one place must be yellow');
+  // Verify Admin response snapshot contains zero individual coordinates, sessionIds, or pointers
+  const serialized = JSON.stringify(allSnap);
+  assert.equal(serialized.includes('secret-sess-'), false);
 
-  assert.equal(classifySegmentTraffic(50, 3600, 20), 'blue', '50 out of 3,600 people must remain blue');
-  assert.equal(classifySegmentTraffic(140, 3600, 20), 'yellow');
-  assert.equal(classifySegmentTraffic(200, 3600, 20), 'brown');
-  assert.equal(classifySegmentTraffic(280, 3600, 20), 'red');
-
-  assert.equal(classifySegmentTraffic(50, 6000, 20), 'blue', '50 out of 6,000 people must remain blue');
-  assert.equal(classifySegmentTraffic(230, 6000, 20), 'yellow');
-  assert.equal(classifySegmentTraffic(320, 6000, 20), 'brown');
-  assert.equal(classifySegmentTraffic(450, 6000, 20), 'red');
-
-  assert.equal(classifySegmentTraffic(0, 10000, 20), 'blue');
-  assert.equal(classifySegmentTraffic(150, 10000, 20), 'blue');
-  assert.equal(classifySegmentTraffic(380, 10000, 20), 'yellow');
-  assert.equal(classifySegmentTraffic(520, 10000, 20), 'brown');
-  assert.equal(classifySegmentTraffic(750, 10000, 20), 'red');
-});
-
-test('stale or off-campus samples are excluded from active traffic counts', () => {
-  const now = 1_700_000_000_000;
-  const samples: VisitorTelemetrySample[] = [
-    {
-      sessionId: 'stale',
-      lat: WALK_NODES.Cent.latLng.lat,
-      lng: WALK_NODES.Cent.latLng.lng,
-      updatedAt: now - 60_000,
-    },
-    {
-      sessionId: 'off-campus',
-      lat: 26.15,
-      lng: 91.75,
-      updatedAt: now,
-    },
-  ];
-  const snapshot = computeCampusTrafficDensity(samples, now);
-  assert.equal(snapshot.totalActiveVisitors, 0);
-  assert.equal(snapshot.levelCounts.red, 0);
-  assert.equal(snapshot.levelCounts.brown, 0);
-  assert.equal(snapshot.levelCounts.yellow, 0);
-  assert.ok(snapshot.segments.every((s) => s.level === 'blue'));
+  const zones = getCampusTrafficZones({ x: -10, z: 10 });
+  assert.equal(zones.length, 10);
+  assert.deepEqual(zones.find((z) => z.zoneId === 'zone-red-registration')!.centerLocal, {
+    x: -10,
+    z: 10,
+  });
 });

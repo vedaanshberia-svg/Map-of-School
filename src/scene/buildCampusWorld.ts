@@ -41,6 +41,7 @@ export interface IdentifierAnchor {
     | 'puppet'
     | 'auditorium'
     | 'building';
+  visibleForRouteModes?: Array<'green' | 'red' | 'blue'>;
   position: THREE.Vector3;
 }
 
@@ -54,7 +55,16 @@ export interface NavigationRouteSpec {
 export interface TrafficSegmentSpec {
   from: LocalPoint;
   to: LocalPoint;
-  level: 'blue' | 'yellow' | 'brown' | 'red';
+  level: 'blue' | 'yellow' | 'red';
+}
+
+export interface TrafficZoneSpec {
+  zoneId: string;
+  name: string;
+  boundsLocal: { minX: number; maxX: number; minZ: number; maxZ: number };
+  centerLocal: LocalPoint;
+  level: 'blue' | 'yellow' | 'red';
+  selected?: boolean;
 }
 
 export interface GpsBeaconController {
@@ -76,13 +86,22 @@ export interface CampusWorldHandle {
   campusBounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   skyMesh: THREE.Mesh;
   clickables: THREE.Object3D[];
+  zoneClickables: THREE.Object3D[];
   identifierAnchors: IdentifierAnchor[];
   gpsBeacon: GpsBeaconController;
   setTheme: (theme: CampusTheme) => void;
+  setRouteMode: (routeMode: 'green' | 'red' | 'blue') => void;
+  setRedRegistrationLocal: (pt: LocalPoint) => void;
   setPointMarkersVisible: (visible: boolean) => void;
   setNavigationRoute: (points: LocalPoint[] | null, targetLocal: LocalPoint | null) => void;
   setNavigationRoutes: (routes: NavigationRouteSpec[]) => void;
+  setWalkwayNetwork: (
+    segments: Array<{ from: LocalPoint; to: LocalPoint }>,
+    visible: boolean,
+    routeMode: 'green' | 'red' | 'blue',
+  ) => void;
   setTrafficSegments: (segments: TrafficSegmentSpec[]) => void;
+  setTrafficZones: (zones: TrafficZoneSpec[]) => void;
   updateSimulation: (dt: number, elapsed: number) => void;
   dispose: () => void;
 }
@@ -163,8 +182,18 @@ export function buildCampusWorld(
   const campusCenter = new THREE.Vector3((minBX + maxBX) / 2, 0, (minBZ + maxBZ) / 2);
 
   const clickables: THREE.Object3D[] = [];
+  const zoneClickables: THREE.Object3D[] = [];
   const identifierAnchors: IdentifierAnchor[] = [];
   const markerGroups: THREE.Group[] = [];
+  let yogaRegMarkerGroup: THREE.Group | null = null;
+  let yogaRegAnchor: IdentifierAnchor | null = null;
+  let redRegMarkerGroup: THREE.Group | null = null;
+  let redRegAnchor: IdentifierAnchor | null = null;
+  let redRegKioskGroup: THREE.Group | null = null;
+  let parkRedMarkerGroup: THREE.Group | null = null;
+  let dispersalEastMarkerGroup: THREE.Group | null = null;
+  let currentRouteMode: 'green' | 'red' | 'blue' = initialRouteMode;
+  let currentPointMarkersVisible = true;
   const floatingMarkers: Array<{
     diamond: THREE.Object3D;
     ring: THREE.Object3D;
@@ -524,6 +553,7 @@ export function buildCampusWorld(
     (forecourt.boundsLocal.minZ + forecourt.boundsLocal.maxZ) / 2,
   );
   fcMesh.receiveShadow = true;
+  tagClickable(fcMesh, 'spot-dispersal-east', clickables);
   scene.add(fcMesh);
 
   // Main Gate Architectural Arch ("SANSKRITI THE GURUKUL · ESTD 2003")
@@ -859,6 +889,7 @@ export function buildCampusWorld(
     beaconHeight = 16.0,
     anchorId?: string,
     hideBaseHalo = false,
+    visibleForRouteModes?: Array<'green' | 'red' | 'blue'>,
   ) {
     const markerGroup = new THREE.Group();
     markerGroup.position.set(x, baseSurfaceY, z);
@@ -955,13 +986,16 @@ export function buildCampusWorld(
     markerGroups.push(markerGroup);
     floatingMarkers.push({ diamond: pinHolder, ring: halo, baseY: pinY, phase });
 
-    identifierAnchors.push({
+    const anchor: IdentifierAnchor = {
       id: anchorId ?? placeId,
       placeId,
       label,
       accent,
+      visibleForRouteModes,
       position: new THREE.Vector3(x, baseSurfaceY + pinY + 4.3, z),
-    });
+    };
+    identifierAnchors.push(anchor);
+    return { markerGroup, anchor };
   }
 
   // ---------------------------------------------------------------------------
@@ -1289,7 +1323,6 @@ export function buildCampusWorld(
       group.add(audSign);
 
       tagClickable(group, 'spot-stageshow', clickables);
-      tagClickable(group, 'spot-auditorium', clickables);
       addLarge3DMarker(
         'spot-stageshow',
         'Stage Show',
@@ -1299,7 +1332,7 @@ export function buildCampusWorld(
         cz,
         '#a855f7',
         1.5,
-        7.5,
+        5.4,
       );
     }
 
@@ -1857,114 +1890,118 @@ export function buildCampusWorld(
     tagClickable(group, 'spot-registration-desk', clickables);
     scene.add(group);
 
-    if (initialRouteMode !== 'blue') {
-      addLarge3DMarker(
-        'spot-registration-desk',
-        'Registration Desk',
-        'service',
-        cx - 2.4,
-        deckH,
-        cz + 1.2,
-        '#f59e0b',
-        1.35,
-        20.5,
-      );
-    }
+    const yogaMarker = addLarge3DMarker(
+      'spot-registration-desk',
+      'Registration Desk',
+      'service',
+      cx - 2.4,
+      deckH,
+      cz + 1.2,
+      '#f59e0b',
+      1.35,
+      20.5,
+      'spot-registration-desk',
+      false,
+      ['green', 'blue'],
+    );
+    yogaRegMarkerGroup = yogaMarker.markerGroup;
+    yogaRegAnchor = yogaMarker.anchor;
+    yogaRegMarkerGroup.visible = currentRouteMode !== 'red';
   }
 
-  // --- Blue Route Registration Desk (Pathway Between Stage Show and Dark Room Wing) ---
+  // --- Group B (Red) Registration Desk on Old–New Pathway Directly in Front of Simulation Area ---
   {
-    const blueRegPt = pxToLocal(674, 542);
-    const blueRegGroup = new THREE.Group();
-    blueRegGroup.position.set(blueRegPt.x, 0.12, blueRegPt.z);
+    const redRegPt = WALK_NODES.regRed.local;
+    const redRegGroup = new THREE.Group();
+    redRegGroup.position.set(redRegPt.x, 0.12, redRegPt.z);
 
-    const blueCanopyMat = trackMat(
+    const redCanopyMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#1d4ed8',
-        emissive: new THREE.Color('#1e40af'),
-        emissiveIntensity: 0.35,
-        roughness: 0.38,
+        color: '#dc2626',
+        emissive: new THREE.Color('#b91c1c'),
+        emissiveIntensity: 0.42,
+        roughness: 0.36,
       }),
     );
     const kioskFrameMat = trackMat(
       new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.28, metalness: 0.55 }),
     );
     const counterMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.4 }),
+      new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.38 }),
     );
 
-    // Kiosk floor base
     const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.6, 0.16, 5.2)), kioskFrameMat);
     plinth.position.y = 0.08;
     plinth.receiveShadow = true;
-    blueRegGroup.add(plinth);
+    redRegGroup.add(plinth);
 
-    // 4 Corner Aluminum posts
     [-2.8, 2.8].forEach((xOff) => {
       [-2.1, 2.1].forEach((zOff) => {
         const post = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.12, 3.4, 8)), kioskFrameMat);
         post.position.set(xOff, 1.7, zOff);
         post.castShadow = castShadow;
-        blueRegGroup.add(post);
+        redRegGroup.add(post);
       });
     });
 
-    // Canopy Roof
-    const canopyRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(4.6, 1.5, 4)), blueCanopyMat);
+    const canopyRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(4.6, 1.5, 4)), redCanopyMat);
     canopyRoof.position.y = 4.15;
     canopyRoof.rotation.y = Math.PI / 4;
     canopyRoof.castShadow = castShadow;
-    blueRegGroup.add(canopyRoof);
+    redRegGroup.add(canopyRoof);
 
-    // Front Check-in Counters
     const frontCounter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.2, 1.1, 1.1)), counterMat);
     frontCounter.position.set(0, 0.65, 1.2);
     frontCounter.castShadow = castShadow;
-    blueRegGroup.add(frontCounter);
+    redRegGroup.add(frontCounter);
 
-    // Tablets / Laptops on counter
     [-1.5, 0, 1.5].forEach((xOff) => {
       const laptop = new THREE.Mesh(
         trackGeo(new THREE.BoxGeometry(0.7, 0.08, 0.5)),
         trackMat(new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.2, metalness: 0.8 })),
       );
       laptop.position.set(xOff, 1.24, 1.2);
-      blueRegGroup.add(laptop);
+      redRegGroup.add(laptop);
     });
 
-    // Blue Registration Signboard
     const signMesh = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(5.6, 1.35, 0.22)),
       trackMat(
         new THREE.MeshStandardMaterial({
           color: '#ffffff',
-          map: textures.blueRegSignMap,
-          emissive: new THREE.Color('#38bdf8'),
-          emissiveMap: textures.blueRegSignMap,
+          map: textures.redRegSignMap,
+          emissive: new THREE.Color('#f87171'),
+          emissiveMap: textures.redRegSignMap,
           emissiveIntensity: 0.9,
           roughness: 0.3,
         }),
       ),
     );
     signMesh.position.set(0, 3.25, 2.15);
-    blueRegGroup.add(signMesh);
+    redRegGroup.add(signMesh);
 
-    tagClickable(blueRegGroup, 'spot-registration-desk-blue', clickables);
-    scene.add(blueRegGroup);
+    tagClickable(redRegGroup, 'spot-registration-desk-red', clickables);
+    scene.add(redRegGroup);
+    redRegKioskGroup = redRegGroup;
+    redRegGroup.visible = currentRouteMode === 'red';
 
-    if (initialRouteMode === 'blue') {
-      addLarge3DMarker(
-        'spot-registration-desk-blue',
-        'Registration Desk',
-        'service',
-        blueRegPt.x,
-        0.18,
-        blueRegPt.z,
-        '#2563eb',
-        1.4,
-        18.0,
-      );
-    }
+    const redMarker = addLarge3DMarker(
+      'spot-registration-desk-red',
+      'Red Registration Desk',
+      'service',
+      redRegPt.x,
+      0.18,
+      redRegPt.z,
+      '#dc2626',
+      1.4,
+      29.5,
+      'spot-registration-desk-red',
+      false,
+      ['red'],
+    );
+    redRegMarkerGroup = redMarker.markerGroup;
+    redRegAnchor = redMarker.anchor;
+    redRegMarkerGroup.visible = currentRouteMode === 'red';
   }
 
   // --- Straight Academic Blocks B, C, D & New Block (G, front-right of Old Block) ---
@@ -3581,19 +3618,39 @@ export function buildCampusWorld(
     tagClickable(carAreaGroup, 'spot-parking', clickables);
     scene.add(carAreaGroup);
 
-    if (initialRouteMode !== 'blue') {
-      addLarge3DMarker(
-        'spot-parking',
-        'Dispersal Area',
-        'parking',
-        bayCX,
-        0.14,
-        carZ,
-        '#0ea5e9',
-        1.2,
-        9.5,
-      );
-    }
+    const parkRedMarker = addLarge3DMarker(
+      'spot-parking',
+      'Red Entry & Dispersal',
+      'parking',
+      bayCX,
+      0.14,
+      carZ,
+      '#e11d48',
+      1.2,
+      11.5,
+      'spot-parking',
+      false,
+      ['red'],
+    );
+    parkRedMarkerGroup = parkRedMarker.markerGroup;
+    parkRedMarkerGroup.visible = currentPointMarkersVisible && currentRouteMode === 'red';
+
+    const dispersalEastMarker = addLarge3DMarker(
+      'spot-dispersal-east',
+      'Dispersal Area',
+      'parking',
+      WALK_NODES.fc.local.x,
+      0.14,
+      WALK_NODES.fc.local.z,
+      '#0ea5e9',
+      1.2,
+      11.5,
+      'spot-dispersal-east',
+      false,
+      ['green', 'blue'],
+    );
+    dispersalEastMarkerGroup = dispersalEastMarker.markerGroup;
+    dispersalEastMarkerGroup.visible = currentPointMarkersVisible && currentRouteMode !== 'red';
   }
 
   // ---------------------------------------------------------------------------
@@ -3995,18 +4052,75 @@ export function buildCampusWorld(
   };
 
   // ---------------------------------------------------------------------------
-  // 11b. Admin Traffic Density Area Overlay (Blue = Clear, Yellow = Moderate, Brown = Dense, Red = Heavy)
+  // 11a. Off-Campus Full Walkway Network Light-Group Highlight
+  // ---------------------------------------------------------------------------
+  const networkGroup = new THREE.Group();
+  networkGroup.renderOrder = 5;
+  scene.add(networkGroup);
+  let dynamicNetworkDisposables: Array<{ dispose: () => void }> = [];
+
+  const setWalkwayNetwork = (
+    segments: Array<{ from: LocalPoint; to: LocalPoint }>,
+    visible: boolean,
+    mode: 'green' | 'red' | 'blue',
+  ) => {
+    while (networkGroup.children.length > 0) {
+      networkGroup.remove(networkGroup.children[0]);
+    }
+    dynamicNetworkDisposables.forEach((d) => d.dispose());
+    dynamicNetworkDisposables = [];
+
+    if (!visible || !segments || segments.length === 0) return;
+
+    const hex = mode === 'red' ? '#fca5a5' : mode === 'blue' ? '#93c5fd' : '#86efac';
+    const mat = new THREE.MeshBasicMaterial({
+      color: hex,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    dynamicNetworkDisposables.push(mat);
+
+    const xAxis = new THREE.Vector3(1, 0, 0);
+    const dirVec = new THREE.Vector3();
+
+    for (const seg of segments) {
+      const dx = seg.to.x - seg.from.x;
+      const dz = seg.to.z - seg.from.z;
+      const yA = getRouteSurfaceY(seg.from.x, seg.from.z);
+      const yB = getRouteSurfaceY(seg.to.x, seg.to.z);
+      const dy = yB - yA;
+      const len3d = Math.hypot(dx, dy, dz);
+      if (len3d < 0.2) continue;
+
+      const geo = new THREE.BoxGeometry(len3d + 0.5, 0.08, 1.35);
+      dynamicNetworkDisposables.push(geo);
+      const mesh = new THREE.Mesh(geo, mat);
+      dirVec.set(dx, dy, dz).normalize();
+      mesh.position.set((seg.from.x + seg.to.x) / 2, (yA + yB) / 2 + 0.08, (seg.from.z + seg.to.z) / 2);
+      mesh.quaternion.setFromUnitVectors(xAxis, dirVec);
+      mesh.renderOrder = 5;
+      mesh.frustumCulled = false;
+      networkGroup.add(mesh);
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // 11b. Admin 3-Color Solid Traffic Zone & Walkway Overlay (Blue = Low, Yellow = Moderate, Red = High)
   // ---------------------------------------------------------------------------
   const trafficGroup = new THREE.Group();
   trafficGroup.renderOrder = 7;
   scene.add(trafficGroup);
 
-  const trafficLevelMats: Record<'blue' | 'yellow' | 'brown' | 'red', THREE.MeshStandardMaterial> = {
+  const trafficLevelMats: Record<'blue' | 'yellow' | 'red', THREE.MeshStandardMaterial> = {
     blue: trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#0284c7',
-        emissive: new THREE.Color('#0ea5e9'),
-        emissiveIntensity: 1.05,
+        color: '#2563eb',
+        emissive: new THREE.Color('#3b82f6'),
+        emissiveIntensity: 0.9,
         roughness: 0.25,
         toneMapped: false,
         polygonOffset: true,
@@ -4018,20 +4132,8 @@ export function buildCampusWorld(
       new THREE.MeshStandardMaterial({
         color: '#eab308',
         emissive: new THREE.Color('#facc15'),
-        emissiveIntensity: 1.35,
+        emissiveIntensity: 1.15,
         roughness: 0.25,
-        toneMapped: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -4,
-        polygonOffsetUnits: -4,
-      }),
-    ),
-    brown: trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#7c2d12',
-        emissive: new THREE.Color('#9a3412'),
-        emissiveIntensity: 1.45,
-        roughness: 0.28,
         toneMapped: false,
         polygonOffset: true,
         polygonOffsetFactor: -4,
@@ -4042,7 +4144,7 @@ export function buildCampusWorld(
       new THREE.MeshStandardMaterial({
         color: '#dc2626',
         emissive: new THREE.Color('#ef4444'),
-        emissiveIntensity: 1.65,
+        emissiveIntensity: 1.45,
         roughness: 0.22,
         toneMapped: false,
         polygonOffset: true,
@@ -4052,127 +4154,158 @@ export function buildCampusWorld(
     ),
   };
 
-  const trafficAreaMats: Record<'blue' | 'yellow' | 'brown' | 'red', THREE.MeshBasicMaterial> = {
+  const trafficAreaMats: Record<'blue' | 'yellow' | 'red', THREE.MeshBasicMaterial> = {
     blue: trackMat(
       new THREE.MeshBasicMaterial({
-        color: '#38bdf8',
+        color: '#2563eb',
         transparent: true,
-        opacity: 0.36,
+        opacity: 0.42,
         depthWrite: false,
       }),
     ),
     yellow: trackMat(
       new THREE.MeshBasicMaterial({
-        color: '#fde047',
+        color: '#eab308',
         transparent: true,
-        opacity: 0.6,
-        depthWrite: false,
-      }),
-    ),
-    brown: trackMat(
-      new THREE.MeshBasicMaterial({
-        color: '#9a3412',
-        transparent: true,
-        opacity: 0.72,
+        opacity: 0.58,
         depthWrite: false,
       }),
     ),
     red: trackMat(
       new THREE.MeshBasicMaterial({
-        color: '#ef4444',
+        color: '#dc2626',
         transparent: true,
-        opacity: 0.74,
+        opacity: 0.66,
         depthWrite: false,
       }),
     ),
   };
 
   let dynamicTrafficDisposables: Array<{ dispose: () => void }> = [];
+  let cachedSegments: TrafficSegmentSpec[] = [];
+  let cachedZones: TrafficZoneSpec[] = [];
 
-  const setTrafficSegments = (segments: TrafficSegmentSpec[]) => {
+  const rebuildTrafficVisuals = () => {
     while (trafficGroup.children.length > 0) {
       trafficGroup.remove(trafficGroup.children[0]);
     }
+    zoneClickables.length = 0;
     dynamicTrafficDisposables.forEach((d) => d.dispose());
     dynamicTrafficDisposables = [];
 
-    if (!segments || segments.length === 0) return;
+    // 1. Render clickable solid 3-color Admin occupancy zones
+    if (cachedZones.length > 0) {
+      const outlineMatNormal = new THREE.MeshBasicMaterial({
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0.72,
+      });
+      const outlineMatSelected = new THREE.MeshBasicMaterial({
+        color: '#f8fafc',
+      });
+      dynamicTrafficDisposables.push(outlineMatNormal, outlineMatSelected);
 
-    const xAxis = new THREE.Vector3(1, 0, 0);
-    const dirVec = new THREE.Vector3();
-    const jointGeo = new THREE.CylinderGeometry(1.25, 1.25, 0.24, 12);
-    dynamicTrafficDisposables.push(jointGeo);
+      for (const zone of cachedZones) {
+        const w = Math.max(4, zone.boundsLocal.maxX - zone.boundsLocal.minX);
+        const d = Math.max(4, zone.boundsLocal.maxZ - zone.boundsLocal.minZ);
+        const cx = (zone.boundsLocal.minX + zone.boundsLocal.maxX) / 2;
+        const cz = (zone.boundsLocal.minZ + zone.boundsLocal.maxZ) / 2;
+        const baseY = getRouteSurfaceY(cx, cz);
 
-    for (const seg of segments) {
-      const mat = trafficLevelMats[seg.level];
-      const areaMat = trafficAreaMats[seg.level];
-      const dx = seg.to.x - seg.from.x;
-      const dz = seg.to.z - seg.from.z;
-      const len = Math.hypot(dx, dz);
-      if (len < 0.2) continue;
+        const zoneGeo = new THREE.BoxGeometry(w, 0.34, d);
+        dynamicTrafficDisposables.push(zoneGeo);
+        const zoneMesh = new THREE.Mesh(zoneGeo, trafficAreaMats[zone.level]);
+        zoneMesh.position.set(cx, baseY + 0.25, cz);
+        zoneMesh.renderOrder = 6;
+        zoneMesh.userData.zoneId = zone.zoneId;
+        trafficGroup.add(zoneMesh);
+        zoneClickables.push(zoneMesh);
 
-      const yA = getRouteSurfaceY(seg.from.x, seg.from.z);
-      const yB = getRouteSurfaceY(seg.to.x, seg.to.z);
-      const dy = yB - yA;
-      const len3d = Math.hypot(dx, dy, dz);
-      const yOffset =
-        seg.level === 'red'
-          ? 0.4
-          : seg.level === 'brown'
-            ? 0.37
-            : seg.level === 'yellow'
-              ? 0.33
-              : 0.26;
-      const lineWidth =
-        seg.level === 'red'
-          ? 3.1
-          : seg.level === 'brown'
-            ? 2.8
-            : seg.level === 'yellow'
-              ? 2.4
-              : 2.0;
-      const areaWidth =
-        seg.level === 'red'
-          ? 9.2
-          : seg.level === 'brown'
-            ? 8.2
-            : seg.level === 'yellow'
-              ? 7.2
-              : 5.0;
+        // Perimeter border edges for clean polygon readability
+        const borderThickness = zone.selected ? 0.85 : 0.42;
+        const borderMat = zone.selected ? outlineMatSelected : outlineMatNormal;
+        const nGeo = new THREE.BoxGeometry(w + borderThickness, 0.28, borderThickness);
+        const eGeo = new THREE.BoxGeometry(borderThickness, 0.28, d + borderThickness);
+        dynamicTrafficDisposables.push(nGeo, eGeo);
 
-      dirVec.set(dx, dy, dz).normalize();
-      const quat = new THREE.Quaternion().setFromUnitVectors(xAxis, dirVec);
+        const north = new THREE.Mesh(nGeo, borderMat);
+        north.position.set(cx, baseY + 0.42, zone.boundsLocal.maxZ);
+        const south = new THREE.Mesh(nGeo, borderMat);
+        south.position.set(cx, baseY + 0.42, zone.boundsLocal.minZ);
+        const east = new THREE.Mesh(eGeo, borderMat);
+        east.position.set(zone.boundsLocal.maxX, baseY + 0.42, cz);
+        const west = new THREE.Mesh(eGeo, borderMat);
+        west.position.set(zone.boundsLocal.minX, baseY + 0.42, cz);
+        north.userData.zoneId = zone.zoneId;
+        south.userData.zoneId = zone.zoneId;
+        east.userData.zoneId = zone.zoneId;
+        west.userData.zoneId = zone.zoneId;
+        trafficGroup.add(north, south, east, west);
+        zoneClickables.push(north, south, east, west);
 
-      const midX = (seg.from.x + seg.to.x) / 2;
-      const midY = (yA + yB) / 2;
-      const midZ = (seg.from.z + seg.to.z) / 2;
-
-      const areaGeo = new THREE.BoxGeometry(len3d + 2.4, 0.08, areaWidth);
-      dynamicTrafficDisposables.push(areaGeo);
-      const areaMesh = new THREE.Mesh(areaGeo, areaMat);
-      areaMesh.position.set(midX, midY + yOffset - 0.1, midZ);
-      areaMesh.quaternion.copy(quat);
-      areaMesh.renderOrder = 6;
-      areaMesh.frustumCulled = false;
-      trafficGroup.add(areaMesh);
-
-      const lineGeo = new THREE.BoxGeometry(len3d + 0.8, 0.24, lineWidth);
-      dynamicTrafficDisposables.push(lineGeo);
-      const lineMesh = new THREE.Mesh(lineGeo, mat);
-      lineMesh.position.set(midX, midY + yOffset, midZ);
-      lineMesh.quaternion.copy(quat);
-      lineMesh.renderOrder = 7;
-      lineMesh.frustumCulled = false;
-      trafficGroup.add(lineMesh);
-
-      const jFrom = new THREE.Mesh(jointGeo, mat);
-      jFrom.position.set(seg.from.x, yA + yOffset, seg.from.z);
-      jFrom.renderOrder = 7;
-      const jTo = new THREE.Mesh(jointGeo, mat);
-      jTo.position.set(seg.to.x, yB + yOffset, seg.to.z);
-      jTo.renderOrder = 7;
-      trafficGroup.add(jFrom, jTo);
+        // Zone clickable beacon orb at zone center
+        const orbGeo = new THREE.CylinderGeometry(1.75, 1.75, 0.9, 20);
+        dynamicTrafficDisposables.push(orbGeo);
+        const orb = new THREE.Mesh(orbGeo, trafficLevelMats[zone.level]);
+        orb.position.set(zone.centerLocal.x, baseY + 1.0, zone.centerLocal.z);
+        orb.userData.zoneId = zone.zoneId;
+        trafficGroup.add(orb);
+        zoneClickables.push(orb);
+      }
     }
+
+    // 2. Render walkway crowd segments in strictly 3 levels (blue / yellow / red)
+    if (cachedSegments.length > 0) {
+      const xAxis = new THREE.Vector3(1, 0, 0);
+      const dirVec = new THREE.Vector3();
+      const jointGeo = new THREE.CylinderGeometry(1.1, 1.1, 0.22, 12);
+      dynamicTrafficDisposables.push(jointGeo);
+
+      for (const seg of cachedSegments) {
+        const mat = trafficLevelMats[seg.level] ?? trafficLevelMats.blue;
+        const dx = seg.to.x - seg.from.x;
+        const dz = seg.to.z - seg.from.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.2) continue;
+
+        const yA = getRouteSurfaceY(seg.from.x, seg.from.z);
+        const yB = getRouteSurfaceY(seg.to.x, seg.to.z);
+        const dy = yB - yA;
+        const len3d = Math.hypot(dx, dy, dz);
+        const yOffset = seg.level === 'red' ? 0.56 : seg.level === 'yellow' ? 0.52 : 0.48;
+        const lineWidth = seg.level === 'red' ? 2.6 : seg.level === 'yellow' ? 2.1 : 1.7;
+
+        dirVec.set(dx, dy, dz).normalize();
+        const quat = new THREE.Quaternion().setFromUnitVectors(xAxis, dirVec);
+
+        const lineGeo = new THREE.BoxGeometry(len3d + 0.6, 0.2, lineWidth);
+        dynamicTrafficDisposables.push(lineGeo);
+        const lineMesh = new THREE.Mesh(lineGeo, mat);
+        lineMesh.position.set((seg.from.x + seg.to.x) / 2, (yA + yB) / 2 + yOffset, (seg.from.z + seg.to.z) / 2);
+        lineMesh.quaternion.copy(quat);
+        lineMesh.renderOrder = 8;
+        lineMesh.frustumCulled = false;
+        trafficGroup.add(lineMesh);
+
+        const jFrom = new THREE.Mesh(jointGeo, mat);
+        jFrom.position.set(seg.from.x, yA + yOffset, seg.from.z);
+        jFrom.renderOrder = 8;
+        const jTo = new THREE.Mesh(jointGeo, mat);
+        jTo.position.set(seg.to.x, yB + yOffset, seg.to.z);
+        jTo.renderOrder = 8;
+        trafficGroup.add(jFrom, jTo);
+      }
+    }
+  };
+
+  const setTrafficSegments = (segments: TrafficSegmentSpec[]) => {
+    cachedSegments = segments ?? [];
+    rebuildTrafficVisuals();
+  };
+
+  const setTrafficZones = (zones: TrafficZoneSpec[]) => {
+    cachedZones = zones ?? [];
+    rebuildTrafficVisuals();
   };
 
   // ---------------------------------------------------------------------------
@@ -4400,7 +4533,21 @@ export function buildCampusWorld(
   gpsGroup.add(xrayPulseRing);
 
   const headingPivot = new THREE.Group();
-  headingPivot.position.y = 1.45;
+  headingPivot.position.y = 1.68;
+  const headingArrowCone = new THREE.Mesh(
+    trackGeo(new THREE.ConeGeometry(1.15, 2.8, 4)),
+    mintGreenMat,
+  );
+  headingArrowCone.rotation.x = Math.PI / 2; // +Z tip = 0° North
+  headingArrowCone.position.z = 3.85;
+  headingPivot.add(headingArrowCone);
+
+  const headingArrowBase = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.55, 0.14, 2.1)),
+    neonGreenMat,
+  );
+  headingArrowBase.position.z = 2.1;
+  headingPivot.add(headingArrowBase);
   gpsGroup.add(headingPivot);
   scene.add(gpsGroup);
 
@@ -4415,7 +4562,7 @@ export function buildCampusWorld(
         accRing.scale.set(clampedR, clampedR, 1);
         if (headingDeg !== null && Number.isFinite(headingDeg)) {
           headingPivot.visible = true;
-          headingPivot.rotation.y = (-headingDeg * Math.PI) / 180;
+          headingPivot.rotation.y = (headingDeg * Math.PI) / 180;
         } else {
           headingPivot.visible = false;
         }
@@ -4586,17 +4733,101 @@ export function buildCampusWorld(
       mat.emissiveIntensity = isDay ? 0.1 : 2.85;
     }
 
-    routeBorderMat.color.set('#052e16');
-    routeRibbonMat.color.set(isDay ? '#22c55e' : '#4ade80');
-    routeRibbonMat.emissive.set(isDay ? '#16a34a' : '#22c55e');
-    routeRibbonMat.emissiveIntensity = isDay ? 1.05 : 2.45;
-    routeHaloMat.color.set(isDay ? '#86efac' : '#4ade80');
-    routeHaloMat.opacity = isDay ? 0.65 : 0.85;
+    const applyActiveGroupColors = () => {
+      const isBlue = currentRouteMode === 'blue';
+      const isRed = currentRouteMode === 'red';
+
+      const borderHex = isBlue ? '#020617' : isRed ? '#450a0a' : '#052e16';
+      const ribbonHex = isBlue ? '#2563eb' : isRed ? '#ef4444' : isDay ? '#22c55e' : '#4ade80';
+      const ribbonEmissiveHex = isBlue ? '#1d4ed8' : isRed ? '#dc2626' : isDay ? '#16a34a' : '#22c55e';
+      const haloHex = isBlue ? '#60a5fa' : isRed ? '#fca5a5' : isDay ? '#86efac' : '#4ade80';
+      const pulseHex = isBlue ? '#93c5fd' : isRed ? '#fee2e2' : '#bbf7d0';
+
+      routeBorderMat.color.set(borderHex);
+      routeRibbonMat.color.set(ribbonHex);
+      routeRibbonMat.emissive.set(ribbonEmissiveHex);
+      routeRibbonMat.emissiveIntensity = isDay ? 1.05 : 2.45;
+      routeHaloMat.color.set(haloHex);
+      routeHaloMat.opacity = isDay ? 0.65 : 0.85;
+      routePulseMat.color.set(pulseHex);
+
+      // Update GPS beacon + directional cone materials to active group color
+      const bNeon = isBlue ? '#2563eb' : isRed ? '#ef4444' : '#22c55e';
+      const bNeonEm = isBlue ? '#1d4ed8' : isRed ? '#dc2626' : '#22c55e';
+      const bMint = isBlue ? '#60a5fa' : isRed ? '#fca5a5' : '#86efac';
+      const bMintEm = isBlue ? '#0284c7' : isRed ? '#b91c1c' : '#4ade80';
+      const bContrast = isBlue ? '#030712' : isRed ? '#450a0a' : '#052e16';
+
+      accDiscMat.color.set(bNeon);
+      accRingMat.color.set(bMint);
+      pulseWaveMat.color.set(bMint);
+      neonGreenMat.color.set(bNeon);
+      neonGreenMat.emissive.set(bNeonEm);
+      mintGreenMat.color.set(bMint);
+      mintGreenMat.emissive.set(bMintEm);
+      gpsContrastMat.color.set(bContrast);
+      gpsContrastMat.emissive.set(bContrast);
+      greenBeamMat.color.set(bNeon);
+      xrayGreenMat.color.set(bNeon);
+      xrayContrastMat.color.set(bContrast);
+      xrayMintMat.color.set(bMint);
+      xrayPulseMat.color.set(bMint);
+    };
+
+    applyActiveGroupColors();
+  };
+
+  const setRouteMode = (mode: 'green' | 'red' | 'blue') => {
+    currentRouteMode = mode;
+    if (yogaRegMarkerGroup) {
+      yogaRegMarkerGroup.visible = currentPointMarkersVisible && mode !== 'red';
+    }
+    if (redRegMarkerGroup) {
+      redRegMarkerGroup.visible = currentPointMarkersVisible && mode === 'red';
+    }
+    if (redRegKioskGroup) {
+      redRegKioskGroup.visible = mode === 'red' || !currentPointMarkersVisible;
+    }
+    if (parkRedMarkerGroup) {
+      parkRedMarkerGroup.visible = currentPointMarkersVisible && mode === 'red';
+    }
+    if (dispersalEastMarkerGroup) {
+      dispersalEastMarkerGroup.visible = currentPointMarkersVisible && mode !== 'red';
+    }
+    setTheme(currentTheme);
+  };
+
+  const setRedRegistrationLocal = (pt: LocalPoint) => {
+    if (redRegKioskGroup) {
+      redRegKioskGroup.position.set(pt.x, 0.12, pt.z);
+    }
+    if (redRegMarkerGroup) {
+      redRegMarkerGroup.position.set(pt.x, 0.18, pt.z);
+    }
+    if (redRegAnchor) {
+      redRegAnchor.position.set(pt.x, 0.18 + 18.0 + 2.2 + 4.3, pt.z);
+    }
   };
 
   const setPointMarkersVisible = (visible: boolean) => {
+    currentPointMarkersVisible = visible;
     for (const g of markerGroups) {
       g.visible = visible;
+    }
+    if (yogaRegMarkerGroup) {
+      yogaRegMarkerGroup.visible = visible && currentRouteMode !== 'red';
+    }
+    if (redRegMarkerGroup) {
+      redRegMarkerGroup.visible = visible && currentRouteMode === 'red';
+    }
+    if (redRegKioskGroup) {
+      redRegKioskGroup.visible = currentRouteMode === 'red' || !visible;
+    }
+    if (parkRedMarkerGroup) {
+      parkRedMarkerGroup.visible = visible && currentRouteMode === 'red';
+    }
+    if (dispersalEastMarkerGroup) {
+      dispersalEastMarkerGroup.visible = visible && currentRouteMode !== 'red';
     }
   };
 
@@ -4607,16 +4838,22 @@ export function buildCampusWorld(
     campusBounds,
     skyMesh,
     clickables,
+    zoneClickables,
     identifierAnchors,
     gpsBeacon,
     setTheme,
+    setRouteMode,
+    setRedRegistrationLocal,
     setPointMarkersVisible,
     setNavigationRoute,
     setNavigationRoutes,
+    setWalkwayNetwork,
     setTrafficSegments,
+    setTrafficZones,
     updateSimulation,
     dispose: () => {
       dynamicRouteDisposables.forEach((d) => d.dispose());
+      dynamicNetworkDisposables.forEach((d) => d.dispose());
       dynamicTrafficDisposables.forEach((d) => d.dispose());
       disposables.forEach((d) => d.dispose());
     },

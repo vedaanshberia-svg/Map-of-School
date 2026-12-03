@@ -1,13 +1,21 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
-import express from 'express';
-import path from 'path';
+import crypto from 'node:crypto';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import path from 'node:path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
+  createDefaultAdminConfig,
+  getScheduleConflicts,
+  type AdminCampusConfig,
+} from './src/utils/itinerary';
+import type { GroupId } from './src/utils/navigationEngine';
+import {
   computeCampusTrafficDensity,
+  type AdminTrafficGroupFilter,
   type CampusTrafficSnapshot,
   type VisitorTelemetrySample,
 } from './src/utils/trafficDensity';
@@ -18,52 +26,72 @@ const __dirname = path.dirname(__filename);
 const CAMPUS_LAT = 26.1041419;
 const CAMPUS_LNG = 91.7183572;
 const VISITOR_TTL_MS = 45_000;
+const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 const activeVisitors = new Map<string, VisitorTelemetrySample>();
-let cachedTrafficSnapshot: CampusTrafficSnapshot | null = null;
-let cachedTrafficAt = 0;
+let cachedTrafficSnapshot: Map<AdminTrafficGroupFilter, { data: CampusTrafficSnapshot; at: number }> = new Map();
 
-export interface AttendanceRecord {
-  sessionId: string;
-  visitorName: string;
-  registeredAtMs: number;
-  registeredAtMinutes: number;
-  registeredAtClock: string;
-  source: 'gps' | 'web';
+let adminCampusConfig: AdminCampusConfig = createDefaultAdminConfig();
+
+// Admin credentials state (zero hardcoded fallback password in repo; env var OR first-run atomic scrypt claim)
+let claimedPasswordHash: { salt: string; hashHex: string } | null = null;
+const adminSessions = new Map<string, { expiresAt: number }>();
+
+function hashPasswordScrypt(password: string, saltHex: string): string {
+  return crypto.scryptSync(password, saltHex, 64).toString('hex');
 }
 
-const attendanceRecords = new Map<string, AttendanceRecord>();
-
-function formatClockFromMinutes(totalMinutes: number): string {
-  const clamped = ((Math.floor(totalMinutes) % 1440) + 1440) % 1440;
-  const h = Math.floor(clamped / 60);
-  const m = clamped % 60;
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+function timingSafeCompareStrings(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
 }
 
-function buildAttendanceSummary() {
-  const entries = Array.from(attendanceRecords.values()).sort(
-    (a, b) => b.registeredAtMs - a.registeredAtMs,
-  );
-  let before0930Count = 0;
-  let tourWindowCount = 0;
-  let after1110Count = 0;
-  for (const entry of entries) {
-    if (entry.registeredAtMinutes < 9 * 60 + 30) {
-      before0930Count += 1;
-    } else if (entry.registeredAtMinutes < 11 * 60 + 10) {
-      tourWindowCount += 1;
-    } else {
-      after1110Count += 1;
-    }
+function getEnvAdminPassword(): string {
+  return (process.env.ADMIN_PASSWORD ?? '').trim();
+}
+
+function getAuthMode(): 'env' | 'claimed' | 'unclaimed' {
+  if (getEnvAdminPassword().length > 0) return 'env';
+  if (claimedPasswordHash) return 'claimed';
+  return 'unclaimed';
+}
+
+function verifyAdminPassword(candidate: string): boolean {
+  const envPass = getEnvAdminPassword();
+  if (envPass.length > 0) {
+    return timingSafeCompareStrings(candidate, envPass);
   }
-  return {
-    totalCheckedIn: entries.length,
-    before0930Count,
-    tourWindowCount,
-    after1110Count,
-    recentEntries: entries.slice(0, 25),
-  };
+  if (!claimedPasswordHash) return false;
+  const candidateHash = hashPasswordScrypt(candidate, claimedPasswordHash.salt);
+  return timingSafeCompareStrings(candidateHash, claimedPasswordHash.hashHex);
+}
+
+function extractBearerToken(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (!header || typeof header !== 'string') return null;
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  return match ? match[1].trim() : null;
+}
+
+function isTokenValid(token: string | null, now = Date.now()): boolean {
+  if (!token) return false;
+  const session = adminSessions.get(token);
+  if (!session) return false;
+  if (now > session.expiresAt) {
+    adminSessions.delete(token);
+    return false;
+  }
+  return true;
+}
+
+function requireAdminAuth(req: Request, res: Response, next: NextFunction) {
+  const token = extractBearerToken(req);
+  if (!isTokenValid(token)) {
+    res.status(401).json({ error: 'Administrator authentication required.' });
+    return;
+  }
+  next();
 }
 
 function pruneStaleVisitors(now = Date.now()) {
@@ -74,24 +102,81 @@ function pruneStaleVisitors(now = Date.now()) {
   }
 }
 
-function getTrafficSnapshot(): CampusTrafficSnapshot {
+function getTrafficSnapshot(filterGroup: AdminTrafficGroupFilter): CampusTrafficSnapshot {
   const now = Date.now();
-  if (cachedTrafficSnapshot && now - cachedTrafficAt < 1800) {
-    return cachedTrafficSnapshot;
+  const cached = cachedTrafficSnapshot.get(filterGroup);
+  if (cached && now - cached.at < 1800) {
+    return cached.data;
   }
   pruneStaleVisitors(now);
-  cachedTrafficSnapshot = computeCampusTrafficDensity(
-    Array.from(activeVisitors.values()),
-    now,
-    VISITOR_TTL_MS,
-  );
-  cachedTrafficAt = now;
-  return cachedTrafficSnapshot;
+  const data = computeCampusTrafficDensity(Array.from(activeVisitors.values()), now, VISITOR_TTL_MS, {
+    filterGroup,
+    zoneCapacities: adminCampusConfig.zoneCapacities,
+    redRegistrationLocal: adminCampusConfig.redRegistrationLocal,
+  });
+  cachedTrafficSnapshot.set(filterGroup, { data, at: now });
+  return data;
 }
 
 const app = express();
-app.use(express.json({ limit: '12mb' }));
+app.use(express.json({ limit: '4mb' }));
 
+// --- Admin Authentication Routes ---
+app.get('/api/admin/auth/status', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const mode = getAuthMode();
+  const authenticated = isTokenValid(extractBearerToken(req));
+  res.json({
+    mode,
+    configured: mode !== 'unclaimed',
+    authenticated,
+  });
+});
+
+app.post('/api/admin/auth/bootstrap', (req, res) => {
+  if (getAuthMode() !== 'unclaimed') {
+    res.status(409).json({ error: 'Admin password has already been configured.' });
+    return;
+  }
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (password.length < 8 || password.length > 128) {
+    res.status(400).json({ error: 'Admin password must be between 8 and 128 characters.' });
+    return;
+  }
+  const salt = crypto.randomBytes(16).toString('hex');
+  claimedPasswordHash = {
+    salt,
+    hashHex: hashPasswordScrypt(password, salt),
+  };
+  const token = crypto.randomBytes(32).toString('hex');
+  const expiresAt = Date.now() + ADMIN_SESSION_TTL_MS;
+  adminSessions.set(token, { expiresAt });
+  res.json({ ok: true, token, expiresAt });
+});
+
+app.post('/api/admin/auth/login', (req, res) => {
+  if (getAuthMode() === 'unclaimed') {
+    res.status(412).json({ error: 'Admin password not yet configured. Claim first-run admin setup first.' });
+    return;
+  }
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!password || !verifyAdminPassword(password)) {
+    res.status(401).json({ error: 'Incorrect administrator password.' });
+    return;
+  }
+  const token = crypto.randomBytes(32).toString('hex');
+  const expiresAt = Date.now() + ADMIN_SESSION_TTL_MS;
+  adminSessions.set(token, { expiresAt });
+  res.json({ ok: true, token, expiresAt });
+});
+
+app.post('/api/admin/auth/logout', (req, res) => {
+  const token = extractBearerToken(req);
+  if (token) adminSessions.delete(token);
+  res.json({ ok: true });
+});
+
+// --- Parent Telemetry Ping (Anonymous Session Deduplication) ---
 app.post('/api/telemetry/ping', (req, res) => {
   const now = Date.now();
   const body = req.body as {
@@ -99,53 +184,29 @@ app.post('/api/telemetry/ping', (req, res) => {
     lat?: unknown;
     lng?: unknown;
     accuracy?: unknown;
-    samples?: unknown;
+    group?: unknown;
+    activeTargetId?: unknown;
   };
-
-  if (Array.isArray(body?.samples)) {
-    const batch = body.samples.slice(0, 12_000);
-    for (const item of batch) {
-      if (!item || typeof item !== 'object') continue;
-      const rec = item as { sessionId?: unknown; lat?: unknown; lng?: unknown; accuracy?: unknown };
-      if (
-        typeof rec.sessionId === 'string' &&
-        rec.sessionId.trim().length > 0 &&
-        rec.sessionId.length <= 96 &&
-        typeof rec.lat === 'number' &&
-        Number.isFinite(rec.lat) &&
-        typeof rec.lng === 'number' &&
-        Number.isFinite(rec.lng)
-      ) {
-        activeVisitors.set(rec.sessionId.trim(), {
-          sessionId: rec.sessionId.trim(),
-          lat: rec.lat,
-          lng: rec.lng,
-          accuracy:
-            typeof rec.accuracy === 'number' && Number.isFinite(rec.accuracy)
-              ? rec.accuracy
-              : undefined,
-          updatedAt: now,
-        });
-      }
-    }
-    cachedTrafficSnapshot = null;
-    pruneStaleVisitors(now);
-    res.json({ ok: true, activeVisitorsCount: activeVisitors.size });
-    return;
-  }
 
   const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
   const lat = body?.lat;
   const lng = body?.lng;
   const accuracy = body?.accuracy;
+  const group: GroupId = body?.group === 'B' || body?.group === 'C' ? body.group : 'A';
+  const activeTargetId =
+    typeof body?.activeTargetId === 'string' ? body.activeTargetId.slice(0, 64) : null;
 
   if (
     !sessionId ||
     sessionId.length > 96 ||
     typeof lat !== 'number' ||
     !Number.isFinite(lat) ||
+    lat < -90 ||
+    lat > 90 ||
     typeof lng !== 'number' ||
-    !Number.isFinite(lng)
+    !Number.isFinite(lng) ||
+    lng < -180 ||
+    lng > 180
   ) {
     res.status(400).json({ error: 'Valid sessionId, lat, and lng are required.' });
     return;
@@ -156,97 +217,168 @@ app.post('/api/telemetry/ping', (req, res) => {
     lat,
     lng,
     accuracy: typeof accuracy === 'number' && Number.isFinite(accuracy) ? accuracy : undefined,
+    group,
+    activeTargetId,
     updatedAt: now,
   });
-  cachedTrafficSnapshot = null;
+  cachedTrafficSnapshot.clear();
   if (activeVisitors.size % 200 === 0) {
     pruneStaleVisitors(now);
   }
-  res.json({ ok: true, activeVisitorsCount: activeVisitors.size });
+  res.json({ ok: true });
 });
 
-app.get('/api/admin/traffic', (_req, res) => {
+// --- Protected Admin Crowd Monitor & Configuration ---
+app.get('/api/admin/traffic', requireAdminAuth, (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json(getTrafficSnapshot());
+  const rawGroup = typeof req.query.group === 'string' ? req.query.group.toUpperCase() : 'ALL';
+  const filterGroup: AdminTrafficGroupFilter =
+    rawGroup === 'A' || rawGroup === 'B' || rawGroup === 'C' ? rawGroup : 'all';
+  res.json(getTrafficSnapshot(filterGroup));
 });
 
-app.post('/api/attendance/checkin', (req, res) => {
-  const body = req.body as {
-    sessionId?: unknown;
-    visitorName?: unknown;
-    registeredAtMinutes?: unknown;
-    registeredAtMs?: unknown;
-    source?: unknown;
-  };
+app.get('/api/schedule-config', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    config: adminCampusConfig,
+    conflicts: getScheduleConflicts(adminCampusConfig),
+  });
+});
 
-  const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
-  if (!sessionId || sessionId.length > 96) {
-    res.status(400).json({ error: 'Valid sessionId is required.' });
+app.put('/api/admin/config', requireAdminAuth, (req, res) => {
+  const body = req.body as Partial<AdminCampusConfig> | undefined;
+  if (!body || typeof body !== 'object') {
+    res.status(400).json({ error: 'Configuration payload is required.' });
     return;
   }
 
-  const visitorNameRaw =
-    typeof body?.visitorName === 'string' ? body.visitorName.trim().slice(0, 60) : '';
-  const visitorName = visitorNameRaw || `Visitor ${sessionId.slice(0, 6).toUpperCase()}`;
-
-  const nowMs =
-    typeof body?.registeredAtMs === 'number' && Number.isFinite(body.registeredAtMs)
-      ? body.registeredAtMs
-      : Date.now();
-  const d = new Date(nowMs);
-  const fallbackMinutes = d.getHours() * 60 + d.getMinutes();
-
-  const registeredAtMinutes =
-    typeof body?.registeredAtMinutes === 'number' &&
-    Number.isFinite(body.registeredAtMinutes) &&
-    body.registeredAtMinutes >= 0 &&
-    body.registeredAtMinutes < 1440
-      ? Math.floor(body.registeredAtMinutes)
-      : fallbackMinutes;
-
-  const source: 'gps' | 'web' = body?.source === 'gps' ? 'gps' : 'web';
-
-  const record: AttendanceRecord = {
-    sessionId,
-    visitorName,
-    registeredAtMs: nowMs,
-    registeredAtMinutes,
-    registeredAtClock: formatClockFromMinutes(registeredAtMinutes),
-    source,
+  const next: AdminCampusConfig = {
+    ...adminCampusConfig,
+    schedules: {
+      groupA: { ...adminCampusConfig.schedules.groupA },
+      groupB: { ...adminCampusConfig.schedules.groupB },
+      groupC: { ...adminCampusConfig.schedules.groupC },
+    },
+    zoneCapacities: { ...adminCampusConfig.zoneCapacities },
+    updatedAt: Date.now(),
   };
-  attendanceRecords.set(sessionId, record);
 
-  res.json({
-    ok: true,
-    record,
-    summary: buildAttendanceSummary(),
-  });
-});
-
-app.get('/api/attendance/me', (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : '';
-  const record = sessionId ? (attendanceRecords.get(sessionId) ?? null) : null;
-  res.json({
-    record,
-    summary: buildAttendanceSummary(),
-  });
-});
-
-app.delete('/api/attendance/me', (req, res) => {
-  const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : '';
-  if (sessionId) {
-    attendanceRecords.delete(sessionId);
+  if (typeof body.eventDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.eventDate)) {
+    next.eventDate = body.eventDate;
   }
+  if (typeof body.enforceEventDate === 'boolean') {
+    next.enforceEventDate = body.enforceEventDate;
+  }
+  if (
+    body.redRegistrationLocal &&
+    typeof body.redRegistrationLocal.x === 'number' &&
+    Number.isFinite(body.redRegistrationLocal.x) &&
+    typeof body.redRegistrationLocal.z === 'number' &&
+    Number.isFinite(body.redRegistrationLocal.z)
+  ) {
+    next.redRegistrationLocal = {
+      x: Math.max(-180, Math.min(180, body.redRegistrationLocal.x)),
+      z: Math.max(-90, Math.min(90, body.redRegistrationLocal.z)),
+    };
+  }
+
+  if (body.schedules?.groupB) {
+    const gb = body.schedules.groupB;
+    if (
+      typeof gb.explorationEndMinutes === 'number' &&
+      Number.isFinite(gb.explorationEndMinutes) &&
+      gb.explorationEndMinutes >= 630 &&
+      gb.explorationEndMinutes <= 900
+    ) {
+      next.schedules.groupB.explorationEndMinutes = Math.round(gb.explorationEndMinutes);
+    }
+    if (typeof gb.explorationEndConfirmed === 'boolean') {
+      next.schedules.groupB.explorationEndConfirmed = gb.explorationEndConfirmed;
+    }
+    if (gb.mimeEndMinutes === null) {
+      next.schedules.groupB.mimeEndMinutes = null;
+    } else if (
+      typeof gb.mimeEndMinutes === 'number' &&
+      Number.isFinite(gb.mimeEndMinutes) &&
+      gb.mimeEndMinutes >= 730 &&
+      gb.mimeEndMinutes <= 900
+    ) {
+      next.schedules.groupB.mimeEndMinutes = Math.round(gb.mimeEndMinutes);
+    }
+    if (typeof gb.mimeEndConfirmed === 'boolean') {
+      next.schedules.groupB.mimeEndConfirmed = gb.mimeEndConfirmed;
+    }
+  }
+
+  if (body.schedules?.groupC) {
+    const gc = body.schedules.groupC;
+    if (gc.mimeEndMinutes === null) {
+      next.schedules.groupC.mimeEndMinutes = null;
+    } else if (
+      typeof gc.mimeEndMinutes === 'number' &&
+      Number.isFinite(gc.mimeEndMinutes) &&
+      gc.mimeEndMinutes >= 950 &&
+      gc.mimeEndMinutes <= 1050
+    ) {
+      next.schedules.groupC.mimeEndMinutes = Math.round(gc.mimeEndMinutes);
+    }
+    if (typeof gc.mimeEndConfirmed === 'boolean') {
+      next.schedules.groupC.mimeEndConfirmed = gc.mimeEndConfirmed;
+    }
+    if (
+      typeof gc.dispersalStartMinutes === 'number' &&
+      Number.isFinite(gc.dispersalStartMinutes) &&
+      gc.dispersalStartMinutes >= 945 &&
+      gc.dispersalStartMinutes <= 1050
+    ) {
+      next.schedules.groupC.dispersalStartMinutes = Math.round(gc.dispersalStartMinutes);
+    }
+    if (typeof gc.overlapConfirmed === 'boolean') {
+      next.schedules.groupC.overlapConfirmed = gc.overlapConfirmed;
+    }
+  }
+
+  if (body.zoneCapacities && typeof body.zoneCapacities === 'object') {
+    for (const [zoneId, cap] of Object.entries(body.zoneCapacities)) {
+      if (typeof cap === 'number' && Number.isFinite(cap) && cap >= 1 && cap <= 5000) {
+        next.zoneCapacities[zoneId] = Math.round(cap);
+      }
+    }
+  }
+
+  if (Array.isArray(body.customEvents)) {
+    next.customEvents = body.customEvents
+      .filter((ev) => {
+        if (!ev || typeof ev !== 'object') return false;
+        return (
+          typeof ev.id === 'string' &&
+          typeof ev.placeId === 'string' &&
+          typeof ev.title === 'string' &&
+          typeof ev.startMinutes === 'number' &&
+          typeof ev.endMinutes === 'number' &&
+          Number.isFinite(ev.startMinutes) &&
+          Number.isFinite(ev.endMinutes) &&
+          ev.endMinutes > ev.startMinutes
+        );
+      })
+      .slice(0, 24)
+      .map((ev) => ({
+        id: ev.id.slice(0, 64),
+        groupId: ev.groupId === 'A' || ev.groupId === 'B' || ev.groupId === 'C' ? ev.groupId : 'ALL',
+        placeId: ev.placeId.slice(0, 64),
+        title: ev.title.slice(0, 80),
+        startMinutes: Math.max(0, Math.min(1439, Math.round(ev.startMinutes))),
+        endMinutes: Math.max(1, Math.min(1440, Math.round(ev.endMinutes))),
+      }));
+  }
+
+  adminCampusConfig = next;
+  cachedTrafficSnapshot.clear();
   res.json({
     ok: true,
-    summary: buildAttendanceSummary(),
+    config: adminCampusConfig,
+    conflicts: getScheduleConflicts(adminCampusConfig),
   });
-});
-
-app.get('/api/attendance/dashboard', (_req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  res.json(buildAttendanceSummary());
 });
 
 app.get('/api/config', (_req, res) => {
@@ -365,28 +497,28 @@ const CAMPUS_PLACES_DIRECTORY = [
     name: 'Food Stalls',
     keywords: ['food', 'stalls', 'food court', 'snacks', 'eat', 'old block', 'courtyard'],
     summary:
-      'Food Stalls are inside the Old Academic Block courtyard on the east bay. Enter from the right/east side doorway onto the Food Court beside the Puppet Show platform.',
+      'Food Stalls are inside the Old Academic Block courtyard behind the front dais. Enter from the right/east side doorway beside the Puppet Show dais.',
   },
   {
     id: 'spot-puppet-show',
     name: 'Puppet Show',
-    keywords: ['puppet', 'puppet show', 'platform', 'elevated'],
+    keywords: ['puppet', 'puppet show', 'dais', 'platform', 'elevated'],
     summary:
-      'The Puppet Show is staged on an elevated open-air wooden platform inside the Old Academic Block courtyard right beside the Food Stalls.',
+      'The Puppet Show is staged on an elevated dais platform at the front of the Old Academic Block courtyard ahead of the Food Stalls.',
   },
   {
     id: 'spot-food-trucks',
     name: 'Food Truck Buses',
     keywords: ['truck', 'trucks', 'bus', 'buses', 'food truck'],
     summary:
-      'Food Truck Buses are parked inside the Old Academic Block west courtyard bay beside the Puppet Show platform.',
+      'Food Truck Buses are parked inside the Old Academic Block west courtyard beside the Food Stalls and Puppet Show dais.',
   },
   {
     id: 'spot-thrift-store',
     name: 'Thrift Store',
     keywords: ['thrift', 'shop', 'store', 'basketball', 'court'],
     summary:
-      'The Thrift Store is hosted on the Basketball Court on the north side, directly opposite Live Music and Simulation Area on the Gray Plaza.',
+      'The Thrift Store is hosted on the Basketball Court on the north side, opposite Live Music and Simulation Area on the Gray Plaza.',
   },
   {
     id: 'spot-live-music',
@@ -405,51 +537,58 @@ const CAMPUS_PLACES_DIRECTORY = [
   {
     id: 'spot-simulation-pathway',
     name: 'Simulation Area (Block Pathway)',
-    keywords: ['simulation', 'sim', 'pathway', 'between', 'old block', 'auditorium'],
+    keywords: ['simulation', 'sim', 'pathway', 'between', 'old block'],
     summary:
-      'The second Simulation Area sits along the widened pathway between the Old Academic Block and the Auditorium Wing, right beside the Old Block side entry corridor.',
+      'The Simulation Area walkway showcase sits along the widened pathway between Old Academic Block and Stage Show Hall.',
   },
   {
     id: 'spot-dark-room',
     name: 'Dark Room',
     keywords: ['dark room', 'darkroom', 'dark', 'long building', 'block c'],
     summary:
-      'The Dark Room is at the front gate path of the long wing (Block C) right next to the Auditorium Wing along the south-central promenade.',
+      'The Dark Room is at the front gate path of Block C next to Stage Show Hall along the south-central promenade.',
   },
   {
     id: 'spot-art-gallery',
     name: 'Art Gallery Walk',
-    keywords: ['art', 'gallery', 'walk', 'painting', 'easel', 'bamboo', 'bamboo garden', 'wet garden'],
+    keywords: ['art', 'art walk', 'gallery', 'walk', 'painting', 'easel', 'bamboo', 'bamboo garden'],
     summary:
-      'Art Gallery Walk connects the open right pathway beside Registration Desk (Yoga Pavilion) along the north gallery corridor straight into the Bamboo Garden half of the Central Garden.',
+      'Art Gallery Walk connects the right pathway beside Yoga Pavilion along the north gallery corridor straight into the Bamboo Garden half of Central Garden.',
   },
   {
     id: 'spot-registration-desk',
     name: 'Registration Desk',
     keywords: ['registration', 'register', 'desk', 'check-in', 'checkin', 'yoga', 'pavilion'],
     summary:
-      'The Registration Desk is at the pillared Yoga Pavilion between the Central Garden and the Mime Show football field. Entering here records your check-in time in the Attendance Dashboard.',
+      'The Yoga Pavilion Registration Desk serves Group A (Green) and Group C (Blue). Group B (Red) checks in at the Red Registration Desk on the Old–New Block pathway in front of the Simulation Area.',
+  },
+  {
+    id: 'spot-registration-desk-red',
+    name: 'Registration Desk (Red Route)',
+    keywords: ['red registration', 'group b registration', 'pathway desk'],
+    summary:
+      'The Group B (Red) Registration Desk is located along the walkable pathway between Old Academic Block and Stage Show Hall in front of the Simulation Area.',
   },
   {
     id: 'spot-ensemble',
     name: 'Mime Show',
     keywords: ['mime', 'mime show', 'zephyr', 'stage', 'football', 'field', 'pitch'],
     summary:
-      'The Mime Show takes place on the Main Stage built right at the midfield center of the Football Field facing Main Gate.',
+      'The Mime Show takes place on the Main Stage centered at the midfield of the Football Field facing Main Gate.',
   },
   {
-    id: 'spot-auditorium',
-    name: 'Auditorium',
-    keywords: ['auditorium', 'stage show', 'new building', 'new block', 'hall'],
+    id: 'spot-stageshow',
+    name: 'Stage Show',
+    keywords: ['stage show', 'auditorium', 'main hall', 'hall', 'performance'],
     summary:
-      'The Auditorium is inside the southern Auditorium Wing (entered from the east doorway) for the late-morning stage show.',
+      'Stage Show Hall is the performance venue at the southern promenade, entered from the east doorway.',
   },
   {
     id: 'spot-parking',
     name: 'Dispersal Area',
     keywords: ['dispersal', 'dispersal area', 'exit', 'parking', 'pickup', 'south driveway'],
     summary:
-      'The Dispersal Area is the clear open-air pickup bay along the south campus driveway in front of Block C and Block D (with zero parked cars).',
+      'The Dispersal Area is the open-air pickup bay along the south campus driveway in front of Block C and Block D.',
   },
 ];
 
@@ -458,31 +597,31 @@ function buildLocalMapOnlyReply(
   gpsSummary: string,
 ): { answer: string; suggestedPlaceId: string | null } {
   const q = query.toLowerCase();
-  if (/(creator|creators|made this|who built|kairav|vedaansh|class 8)/.test(q)) {
+  if (/(creator|creators|made this|who built|kairav|vedaansh|panav|class 8)/.test(q)) {
     return {
       answer:
-        'This Zephyr 2026 campus map was created by Kairav Agarwal and Vedaansh Beria, Class 8 students of Sanskriti Gurukul.',
+        'This Zephyr 2026 campus map was created by Kairav Agarwal, Vedaansh Beria, and Panav Bajaj, Class 8 students of Sanskriti Gurukul.',
       suggestedPlaceId: null,
     };
   }
   if (/(gps|where am i|my location|current position|distance|accuracy|coordinates|campus)/.test(q)) {
     return {
-      answer: `${gpsSummary} Ask for any venue (Food Stalls, Puppet Show, Food Truck Buses, Thrift Store, Live Music, Simulation Area, Dark Room, Art Gallery Walk, Registration Desk, Mime Show, Auditorium, or Dispersal Area) to get walking directions.`,
+      answer: `${gpsSummary} Ask for any venue (Food Stalls, Puppet Show, Food Truck Buses, Thrift Store, Live Music, Simulation Area, Dark Room, Art Gallery Walk, Registration Desk, Mime Show, Stage Show, or Dispersal Area) for walking directions.`,
       suggestedPlaceId: null,
     };
   }
   if (/(wet garden|wetland|wet forest|bamboo|garden|half)/.test(q)) {
     return {
       answer:
-        'The Central Garden is divided breadth-wise into the Bamboo Garden with Art Gallery Walk and the marshy Wetland / Wet Garden (with no artwork).',
+        'The Central Garden is divided breadth-wise into the Bamboo Garden with Art Gallery Walk and the marshy Wetland / Wet Garden.',
       suggestedPlaceId: 'spot-art-gallery',
     };
   }
   if (/(simulation)/.test(q)) {
-    const isPathway = /(pathway|old|auditorium|between)/.test(q);
+    const isPathway = /(pathway|old|stage|between)/.test(q);
     return {
       answer:
-        'There are two Simulation Area locations on this map: Simulation Area (Gray Plaza) beside Live Music, and Simulation Area (Block Pathway) between the Old Academic Block and the Auditorium Wing.',
+        'Simulation Area has two connected showcase points: on the Gray Plaza beside Live Music, and along the Old–New Block Pathway beside the Red Registration Desk.',
       suggestedPlaceId: isPathway ? 'spot-simulation-pathway' : 'spot-simulation',
     };
   }
@@ -494,16 +633,16 @@ function buildLocalMapOnlyReply(
       };
     }
   }
-  if (/(yoga|car|gate|block|auditorium|old block|attendance|schedule|time)/.test(q)) {
+  if (/(yoga|car|gate|block|stage|old block|schedule|time|group)/.test(q)) {
     return {
       answer:
-        'Check in at the Registration Desk (Yoga Pavilion) to start timed green-path guidance: Mime Show before 09:30, then Art Gallery Walk -> Thrift Store -> Live Music -> Simulation Areas -> Food Stalls -> Puppet Show until 11:10, Auditorium from 11:15 to 12:05, and Dispersal Area after 12:05.',
+        'Group A (Green) and Group C (Blue) register at Yoga Pavilion, while Group B (Red) registers on the Old–New Block pathway in front of the Simulation Area. Your group website automatically follows your live IST show and exploration schedule.',
       suggestedPlaceId: 'spot-registration-desk',
     };
   }
   return {
     answer:
-      'I can only answer questions about the Sanskriti The Gurukul Zephyr 2026 campus map, its venues (Mime Show, Art Gallery Walk, Thrift Store, Live Music, Simulation Areas, Food Stalls, Puppet Show, Dark Room, Auditorium, Registration Desk, Dispersal Area), its creators, and your live GPS location and routes here.',
+      'I can answer questions about the Sanskriti The Gurukul Zephyr 2026 campus map, its venues (Mime Show, Art Gallery Walk, Thrift Store, Live Music, Simulation Areas, Food Stalls, Puppet Show, Dark Room, Stage Show, Registration Desks, Dispersal Area), its creators, and your live GPS location.',
     suggestedPlaceId: null,
   };
 }
@@ -529,7 +668,7 @@ app.post('/api/campus/ask', async (req, res) => {
       ? req.body.currentLocationLabel.trim()
       : onCampus
         ? 'Inside Sanskriti The Gurukul Campus'
-        : 'Outside campus boundary (default route starts from Main Gate)';
+        : 'Outside campus boundary (campus routes start from Main Gate)';
   const accuracyMeters =
     typeof req.body?.accuracyMeters === 'number' && Number.isFinite(req.body.accuracyMeters)
       ? Math.round(req.body.accuracyMeters)
@@ -558,7 +697,7 @@ app.post('/api/campus/ask', async (req, res) => {
 
   const gpsSummary = onCampus
     ? `Your live GPS shows you are ${currentLocationLabel} inside campus (${lat.toFixed(6)}, ${lng.toFixed(6)}${accuracyMeters !== null ? `, ±${accuracyMeters}m` : ''}).`
-    : `Your live GPS (${lat.toFixed(6)}, ${lng.toFixed(6)}${distanceToCampusMeters !== null ? `, ~${distanceToCampusMeters}m from campus` : ''}) is outside campus, so walking paths start at Main Gate.`;
+    : `Your live position (${lat.toFixed(6)}, ${lng.toFixed(6)}${distanceToCampusMeters !== null ? `, ~${distanceToCampusMeters}m from campus` : ''}) is outside campus, so walking paths start at Main Gate.`;
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
@@ -568,21 +707,21 @@ app.post('/api/campus/ask', async (req, res) => {
 
   const campusGuide = `
 Sanskriti The Gurukul — Zephyr 2026 Interactive GPS Campus Map Directory (Guwahati):
-- Creators: Students of Sanskriti Gurukul — Kairav Agarwal and Vedaansh Beria (both in Class 8).
-- spot-food-stalls ("Food Stalls"): Inside Old Academic Block courtyard (east bay). Entered from the right/east side doorway onto the Food Court beside Puppet Show.
-- spot-puppet-show ("Puppet Show"): Elevated open-air platform inside Old Academic Block courtyard between Food Truck Buses and Food Stalls.
-- spot-food-trucks ("Food Truck Buses"): Inside Old Academic Block west courtyard right beside the Puppet Show platform.
-- spot-thrift-store ("Thrift Store"): On the Basketball Court (north side), opposite Live Music and Simulation Area (Gray Plaza).
+- Creators: Students of Sanskriti Gurukul — Kairav Agarwal, Vedaansh Beria, and Panav Bajaj (Class 8).
+- spot-food-stalls ("Food Stalls"): Inside Old Academic Block courtyard behind the front dais.
+- spot-puppet-show ("Puppet Show"): Elevated dais platform at the front of Old Academic Block ahead of Food Stalls.
+- spot-food-trucks ("Food Truck Buses"): Inside Old Academic Block west courtyard.
+- spot-thrift-store ("Thrift Store"): On the Basketball Court (north side), opposite Live Music and Simulation Area.
 - spot-live-music ("Live Music"): East side of the Gray Concrete Plaza beside Simulation Area.
-- spot-simulation ("Simulation Area (Gray Plaza)"): West side of the Gray Concrete Plaza beside Live Music, between Old Academic Block and Central Garden.
-- spot-simulation-pathway ("Simulation Area (Block Pathway)"): Second Simulation Area along the widened pathway between Old Academic Block and Auditorium Wing.
-- spot-dark-room ("Dark Room"): Accessed from the front gate path of the long wing (Block C) next to Auditorium Wing.
-- spot-art-gallery ("Art Gallery Walk"): Spans the open right pathway beside Registration Desk (Yoga Pavilion) along the north corridor into the Bamboo Garden half of Central Garden beside the Wetland / Wet Garden.
-- spot-registration-desk ("Registration Desk"): Located at the pillared Yoga Pavilion between Central Garden and Mime Show Football Field. Entering here records check-in time in the Attendance Dashboard.
-- spot-ensemble ("Mime Show"): Main Stage centered right at the midfield of the Football Field facing Main Gate.
-- spot-auditorium ("Auditorium"): Main stage hall inside the southern Auditorium Wing (never call the marker New Building).
-- spot-parking ("Dispersal Area"): Open-air pickup and dispersal bay along the south driveway in front of Block C and Block D with zero parked cars.
-- Guided Schedule: Before 09:30 -> Mime Show; 09:30 to 11:10 -> Art Gallery Walk -> Thrift Store -> Live Music -> Simulation Area (Gray Plaza) -> Simulation Area (Block Pathway) -> Food Stalls -> Puppet Show; 11:15 to 12:05 -> Auditorium; After 12:05 -> Dispersal Area.
+- spot-simulation ("Simulation Area (Gray Plaza)"): West side of Gray Plaza beside Live Music.
+- spot-simulation-pathway ("Simulation Area (Block Pathway)"): Pathway showcase between Old Academic Block and Stage Show Hall.
+- spot-dark-room ("Dark Room"): Accessed from the gate path of Block C next to Stage Show Hall.
+- spot-art-gallery ("Art Gallery Walk"): Spans the walkway beside Yoga Pavilion into the Bamboo Garden half of Central Garden.
+- spot-registration-desk ("Registration Desk"): Yoga Pavilion (Group A Green & Group C Blue check-in).
+- spot-registration-desk-red ("Registration Desk (Red Route)"): Group B (Red) check-in desk on the Old–New Block pathway in front of the Simulation Area.
+- spot-ensemble ("Mime Show"): Main Stage centered on the Football Field facing Main Gate.
+- spot-stageshow ("Stage Show"): Stage Show Hall entered from the east doorway across the southern promenade.
+- spot-parking ("Dispersal Area"): Open-air pickup bay along the south driveway in front of Block C and Block D.
 
 Live Visitor GPS World State:
 - Coordinates: (${lat.toFixed(6)}, ${lng.toFixed(6)})
@@ -609,7 +748,7 @@ ${distanceToCampusMeters !== null ? `- Distance to Campus: ${distanceToCampusMet
         contents: `${campusGuide}\n${history ? `Recent conversation:\n${history}\n\n` : ''}Visitor message: ${rawPrompt}`,
         config: {
           systemInstruction:
-            'You are the Sanskriti The Gurukul Zephyr 2026 Map & GPS Voice Guide. STRICT CONFINEMENT RULE: You MUST ONLY answer questions about this campus map, its venues, paths, landmarks, creators (Kairav Agarwal and Vedaansh Beria, Class 8, Sanskriti Gurukul), and the visitor\'s live GPS position/coordinates/distances within this map. NEVER invent event start times. If the visitor asks anything outside this campus map or general world trivia, politely refuse in one short sentence and redirect them to campus venues or directions. Otherwise answer clearly in 1-3 natural conversational sentences suitable for voice playback. Return JSON with "answer" and optional "suggestedPlaceId" (exact ID from campusGuide when a destination is discussed, else empty string).',
+            'You are the Sanskriti The Gurukul Zephyr 2026 Map & GPS Voice Guide. STRICT CONFINEMENT RULE: Only answer questions about this campus map, its venues, paths, landmarks, creators (Kairav Agarwal, Vedaansh Beria, Panav Bajaj, Class 8, Sanskriti Gurukul), and the visitor\'s live GPS position within this map. Always refer to the southern performance hall as "Stage Show" (never "Auditorium" or "New Building"). If asked anything outside this campus map, politely refuse in one short sentence and redirect to campus venues. Answer in 1-3 natural conversational sentences. Return JSON with "answer" and optional "suggestedPlaceId".',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
