@@ -60,6 +60,35 @@ test('Group A automatic navigation transition times are exact', () => {
   assert.equal(dispersal.targetPlaceId, 'spot-parking');
 });
 
+test('show arrival is independent from show start and never advances the event schedule', () => {
+  const approaching = resolveZephyrNavigation({
+    ...base, groupId: 'A', nowMinutes: 9 * 60 + 34,
+  });
+  assert.equal(approaching.targetPlaceId, 'spot-ensemble');
+  assert.equal(approaching.phase, 'going-to-show');
+
+  const arrived = resolveZephyrNavigation({
+    ...base, groupId: 'A', nowMinutes: 9 * 60 + 34,
+    arrivedAtTargetId: 'spot-ensemble',
+  });
+  assert.equal(arrived.targetPlaceId, 'spot-ensemble');
+  assert.equal(arrived.phase, 'at-show');
+  assert.equal(arrived.holdAfterArrival, true);
+
+  const stageApproaching = resolveZephyrNavigation({
+    ...base, groupId: 'C', nowMinutes: 13 * 60 + 40,
+  });
+  assert.equal(stageApproaching.targetPlaceId, 'spot-stageshow');
+  assert.equal(stageApproaching.phase, 'going-to-show');
+
+  const stageArrived = resolveZephyrNavigation({
+    ...base, groupId: 'C', nowMinutes: 13 * 60 + 40,
+    arrivedAtTargetId: 'spot-stageshow',
+  });
+  assert.equal(stageArrived.phase, 'at-show');
+  assert.equal(stageArrived.targetPlaceId, 'spot-stageshow');
+});
+
 test('Group B stage and exploration transitions are exact, and noon typo blocks automatic handoff', () => {
   const stage = resolveZephyrNavigation({ ...base, groupId: 'B', nowMinutes: 580 });
   assert.equal(stage.targetPlaceId, 'spot-stageshow');
