@@ -407,58 +407,6 @@ app.get('/api/config', (_req, res) => {
   });
 });
 
-app.post('/api/geolocation/fallback', async (_req, res) => {
-  const mapsApiKey =
-    process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
-  if (!mapsApiKey || mapsApiKey === 'MY_GOOGLE_MAPS_API_KEY') {
-    res.status(503).json({ error: 'Google Maps API key not configured for network fallback.' });
-    return;
-  }
-
-  try {
-    const response = await fetch(
-      `https://www.googleapis.com/geolocation/v1/geolocate?key=${encodeURIComponent(mapsApiKey)}`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Goog-Api-Client': 'gmp_mcp_codeassist_v1_aistudio',
-        },
-        body: JSON.stringify({ considerIp: true }),
-      },
-    );
-    const data = (await response.json()) as {
-      location?: { lat?: number; lng?: number };
-      accuracy?: number;
-      error?: { message?: string; status?: string };
-    };
-    if (
-      !response.ok ||
-      !data.location ||
-      typeof data.location.lat !== 'number' ||
-      typeof data.location.lng !== 'number'
-    ) {
-      res.status(502).json({
-        error: data.error?.message || 'Network geolocation fallback unavailable.',
-      });
-      return;
-    }
-    res.json({
-      lat: data.location.lat,
-      lng: data.location.lng,
-      accuracy:
-        typeof data.accuracy === 'number' && Number.isFinite(data.accuracy)
-          ? data.accuracy
-          : 150,
-      source: 'network',
-    });
-  } catch (err) {
-    res.status(502).json({
-      error: err instanceof Error ? err.message : 'Unable to reach geolocation fallback.',
-    });
-  }
-});
-
 app.post('/api/campus/transcribe', async (req, res) => {
   const audioBase64 = typeof req.body?.audioBase64 === 'string' ? req.body.audioBase64.trim() : '';
   const rawMimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim() : 'audio/webm';
