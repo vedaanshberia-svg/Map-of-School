@@ -1130,7 +1130,7 @@ function CampusNavigatorApp() {
 
   const gpsBoundaryDisplay = useMemo(() => {
     if (gpsPosition && gpsProjection) {
-      if (gpsProjection.onCampus) {
+      if (geofenceInside) {
         const headline = userCampusContext
           ? `You are here · ${userCampusContext.headline}`
           : 'You are here · Inside campus';
@@ -1172,7 +1172,7 @@ function CampusNavigatorApp() {
       headline: 'Acquiring GPS',
       detail: errorMessage || 'Locating',
     };
-  }, [gpsStatus, gpsPosition, gpsProjection, userCampusContext, geofenceEvent, errorMessage]);
+  }, [gpsStatus, gpsPosition, gpsProjection, userCampusContext, geofenceEvent, geofenceInside, errorMessage]);
 
   const isNight = theme === 'night';
   const isAdmin = activePage === 'admin';
@@ -1719,6 +1719,50 @@ function CampusNavigatorApp() {
           </div>
         )}
       </header>
+
+      {!isAdmin && (
+        <section
+          aria-label="Live group navigation status"
+          className="pointer-events-auto fixed right-3 top-[6.4rem] z-20 w-[min(340px,calc(100vw-1.5rem))] rounded-xl border border-slate-200 bg-white/95 p-3 text-slate-900 shadow-xl backdrop-blur-sm sm:right-4 dark:border-indigo-400/45 dark:bg-[#14153f]/95 dark:text-slate-50"
+          data-testid="group-navigation-status"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wide" style={{ color: activeGroup.colour }}>{activeGroup.label} · Campus navigation</span>
+            <span className="font-mono text-[11px] font-bold text-slate-700 dark:text-indigo-100">IST {kolkataClockLabel}</span>
+          </div>
+          <h2 className="mt-1 text-sm font-extrabold text-slate-900 dark:text-white">
+            {heldAtScheduledDestination
+              ? `Arrived at ${scheduleDecision.destinationName ?? 'scheduled destination'}`
+              : scheduleDecision.headline}
+          </h2>
+          <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-indigo-100/85">{scheduleDecision.detail}</p>
+          {scheduleDecision.destinationName && scheduleDecision.targetPlaceId && (
+            <div className="mt-2 rounded-lg px-2.5 py-2 text-[11px] font-bold" style={{ backgroundColor: `${activeGroup.lightColour}33`, color: activeGroup.colour }}>
+              {heldAtScheduledDestination ? 'At destination' : 'Next destination'}: {scheduleDecision.destinationName}
+            </div>
+          )}
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-200 pt-2 text-[10px] dark:border-indigo-500/30">
+            <span className="font-semibold text-slate-700 dark:text-indigo-100">
+              {gpsPosition
+                ? `GPS ±${Math.round(gpsPosition.accuracy)} m`
+                : gpsStatus === 'denied'
+                  ? 'Location permission denied'
+                  : 'Waiting for device GPS'}
+            </span>
+            <span className={gpsPosition && gpsPosition.source === 'gps' && gpsPosition.accuracy <= 3 ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'font-semibold text-amber-700 dark:text-amber-300'}>
+              {gpsPosition && gpsPosition.source === 'gps' && gpsPosition.accuracy <= 3
+                ? 'Arrival-quality fix'
+                : 'Arrival requires GPS accuracy ≤3 m'}
+            </span>
+          </div>
+          {scheduleDecision.scheduleBlocked && (
+            <p className="mt-1 rounded-md bg-amber-50 px-2 py-1.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">Administrator confirmation is required before the next automatic transition.</p>
+          )}
+          {(!gpsPosition || gpsStatus === 'denied' || gpsStatus === 'error') && (
+            <button type="button" onClick={requestPreciseLocation} className="mt-2 rounded-lg border border-slate-300 px-2.5 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-50 dark:border-indigo-400/40 dark:text-indigo-100 dark:hover:bg-indigo-950">Retry precise location</button>
+          )}
+        </section>
+      )}
 
       {/* Website Links Panel (Green, Red, Blue, Admin) */}
       {openCampusPrompt && (
