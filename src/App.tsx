@@ -426,6 +426,8 @@ function CampusNavigatorApp() {
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, []);
 
+  const lastMatchedWalkEdgeRef = useRef<string | null>(null);
+
   const rawGpsProjection = useMemo(() => {
     if (!gpsPosition) return null;
     return projectGpsToCampusWorld(gpsPosition.lat, gpsPosition.lng, gpsPosition.accuracy);
@@ -466,7 +468,6 @@ function CampusNavigatorApp() {
   }, [gpsProjection]);
 
   const prevOnCampusRef = useRef<boolean | null>(null);
-  const lastMatchedWalkEdgeRef = useRef<string | null>(null);
   const lastSpokenHeadlineRef = useRef<string | null>(null);
   const [geofenceEvent, setGeofenceEvent] = useState<'none' | 'entered' | 'left'>('none');
   const geofenceSamplesRef = useRef({ inside: false, enterCount: 0, exitCount: 0, lastTimestamp: 0 });
