@@ -608,7 +608,12 @@ function CampusNavigatorApp() {
     if (activePage !== 'user' || !gpsPosition || !geofenceInside || gpsPosition.source !== 'gps' || gpsPosition.accuracy > 30 || Date.now() - gpsPosition.timestamp > 8_000) return;
     let cancelled = false;
     const sendPing = () => {
-      if (cancelled) return;
+      if (
+        cancelled ||
+        gpsPosition.source !== 'gps' ||
+        gpsPosition.accuracy > 30 ||
+        Date.now() - gpsPosition.timestamp > 8_000
+      ) return;
       void fetch('/api/telemetry/ping', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
