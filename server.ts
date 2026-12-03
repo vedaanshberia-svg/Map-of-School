@@ -14,6 +14,7 @@ import {
 import {
   computeCampusTrafficDensity,
   type CampusTrafficSnapshot,
+  type TrafficLevel,
   type VisitorTelemetrySample,
 } from './src/utils/trafficDensity';
 
@@ -473,7 +474,7 @@ app.get('/api/admin/traffic', requireAdmin, async (req, res) => {
       const setting = byZoneId.get(zone.zoneId);
       if (!setting || !setting.capacity) return zone;
       const occupancyPercentage = (zone.visitorCount / setting.capacity) * 100;
-      const trafficLevel = occupancyPercentage >= setting.high_threshold_percent
+      const trafficLevel: TrafficLevel = occupancyPercentage >= setting.high_threshold_percent
         ? 'red'
         : occupancyPercentage >= setting.moderate_threshold_percent
           ? 'yellow'
