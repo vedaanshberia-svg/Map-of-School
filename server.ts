@@ -22,7 +22,7 @@ const VISITOR_TTL_MS = 45_000;
 
 function parseClockMinutes(value: string | undefined): number | null {
   if (!value) return null;
-  const match = /^(\\d{1,2}):(\\d{2})$/.exec(value.trim());
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
   if (!match) return null;
   const hour = Number(match[1]);
   const minute = Number(match[2]);
