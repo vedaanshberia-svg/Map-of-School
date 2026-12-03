@@ -225,8 +225,10 @@ function CampusNavigatorApp() {
   const [zephyrSettings, setZephyrSettings] = useState<{
     eventDate: string | null;
     groupBExplorationEndConfirmed: boolean;
+    groupBMimeEndMinutes: number | null;
     groupCMimeAndDispersalResolution: 'mime-then-dispersal' | 'dispersal-only' | null;
-  }>({ eventDate: null, groupBExplorationEndConfirmed: false, groupCMimeAndDispersalResolution: null });
+    groupCMimeEndMinutes: number | null;
+  }>({ eventDate: null, groupBExplorationEndConfirmed: false, groupBMimeEndMinutes: null, groupCMimeAndDispersalResolution: null, groupCMimeEndMinutes: null });
   const [geofenceInside, setGeofenceInside] = useState(false);
   const [registrationComplete, setRegistrationComplete] = useState(false);
   const [completedPlaceIds, setCompletedPlaceIds] = useState<string[]>([]);
@@ -434,11 +436,13 @@ function CampusNavigatorApp() {
         setZephyrSettings({
           eventDate: typeof config.zephyrEventDate === 'string' ? config.zephyrEventDate : null,
           groupBExplorationEndConfirmed: config.groupBExplorationEndConfirmed === true,
+          groupBMimeEndMinutes: typeof config.groupBMimeEndMinutes === 'number' ? config.groupBMimeEndMinutes : null,
           groupCMimeAndDispersalResolution:
             config.groupCMimeAndDispersalResolution === 'mime-then-dispersal' ||
             config.groupCMimeAndDispersalResolution === 'dispersal-only'
               ? config.groupCMimeAndDispersalResolution
               : null,
+          groupCMimeEndMinutes: typeof config.groupCMimeEndMinutes === 'number' ? config.groupCMimeEndMinutes : null,
         });
       })
       .catch(() => {});
@@ -497,11 +501,13 @@ function CampusNavigatorApp() {
     registrationComplete,
     completedPlaceIds,
     groupBExplorationEndConfirmed: zephyrSettings.groupBExplorationEndConfirmed,
-    groupCMimeAndDispersalResolution: zephyrSettings.groupCMimeAndDispersalResolution,
+    groupBMimeEndMinutes: zephyrSettings.groupBMimeEndMinutes,
+    groupCMimeAndDispersal: zephyrSettings.groupCMimeAndDispersalResolution,
+    groupCMimeEndMinutes: zephyrSettings.groupCMimeEndMinutes,
   }), [
     activeGroupId, nowMinutes, eventDateConfigured, geofenceInside, registrationComplete,
-    completedPlaceIds, zephyrSettings.groupBExplorationEndConfirmed,
-    zephyrSettings.groupCMimeAndDispersalResolution,
+    completedPlaceIds, zephyrSettings.groupBExplorationEndConfirmed, zephyrSettings.groupBMimeEndMinutes,
+    zephyrSettings.groupCMimeAndDispersalResolution, zephyrSettings.groupCMimeEndMinutes,
   ]);
 
   // Arrival is a separate condition from the timetable. Only three consecutive,
