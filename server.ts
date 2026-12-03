@@ -411,7 +411,7 @@ const CAMPUS_PLACES_DIRECTORY = [
     name: 'Registration Desk',
     keywords: ['registration', 'register', 'desk', 'check-in', 'checkin', 'yoga', 'pavilion'],
     summary:
-      'The Registration Desk is at the pillared Yoga Pavilion between the Central Garden and the Mime Show football field. Entering here records your check-in time in the Attendance Dashboard.',
+      'The Registration Desk is at the pillared Yoga Pavilion between the Central Garden and the Mime Show football field. Parents should follow only the registration destination assigned to their group URL.',
   },
   {
     id: 'spot-ensemble',
@@ -477,10 +477,10 @@ function buildLocalMapOnlyReply(
       };
     }
   }
-  if (/(yoga|car|gate|block|auditorium|old block|attendance|schedule|time)/.test(q)) {
+  if (/(yoga|car|gate|block|auditorium|old block|schedule|time)/.test(q)) {
     return {
       answer:
-        'Check in at the Registration Desk (Yoga Pavilion) to start timed green-path guidance: Mime Show before 09:30, then Art Gallery Walk -> Thrift Store -> Live Music -> Simulation Areas -> Food Stalls -> Puppet Show until 11:10, Auditorium from 11:15 to 12:05, and Dispersal Area after 12:05.',
+        'The event timetable and exploration order are specific to your parent group URL. Open /group-a, /group-b, or /group-c to see the assigned colour, registration point, and live schedule. Ambiguous timetable entries remain blocked until an administrator confirms them.',
       suggestedPlaceId: 'spot-registration-desk',
     };
   }
@@ -561,11 +561,11 @@ Sanskriti The Gurukul — Zephyr 2026 Interactive GPS Campus Map Directory (Guwa
 - spot-simulation-pathway ("Simulation Area (Block Pathway)"): Second Simulation Area along the widened pathway between Old Academic Block and Auditorium Wing.
 - spot-dark-room ("Dark Room"): Accessed from the front gate path of the long wing (Block C) next to Auditorium Wing.
 - spot-art-gallery ("Art Gallery Walk"): Spans the open right pathway beside Registration Desk (Yoga Pavilion) along the north corridor into the Bamboo Garden half of Central Garden beside the Wetland / Wet Garden.
-- spot-registration-desk ("Registration Desk"): Located at the pillared Yoga Pavilion between Central Garden and Mime Show Football Field. Entering here records check-in time in the Attendance Dashboard.
+- spot-registration-desk ("Registration Desk"): Located at the pillared Yoga Pavilion between Central Garden and Mime Show Football Field. Parent pages direct each group to its assigned registration destination; arrival is GPS-verified.
 - spot-ensemble ("Mime Show"): Main Stage centered right at the midfield of the Football Field facing Main Gate.
 - spot-auditorium ("Auditorium"): Main stage hall inside the southern Auditorium Wing (never call the marker New Building).
 - spot-parking ("Dispersal Area"): Open-air pickup and dispersal bay along the south driveway in front of Block C and Block D with zero parked cars.
-- Guided Schedule: Before 09:30 -> Mime Show; 09:30 to 11:10 -> Art Gallery Walk -> Thrift Store -> Live Music -> Simulation Area (Gray Plaza) -> Simulation Area (Block Pathway) -> Food Stalls -> Puppet Show; 11:15 to 12:05 -> Auditorium; After 12:05 -> Dispersal Area.
+- Group-specific programme: Group A explores Art Walk -> Thrift -> Live Music -> Simulation -> Puppet Show -> Food Court from 09:40 to 11:10; Group B explores Live Music -> Simulation -> Puppet Show -> Food Court -> Thrift -> Art Walk from 10:30 to 12:00 (the noon end requires administrator confirmation); Group C follows the Group B exploration order from 14:15 to 15:45. Scheduled-show navigation starts five minutes before its start. Unspecified show end times and schedule conflicts must not be inferred.
 
 Live Visitor GPS World State:
 - Coordinates: (${lat.toFixed(6)}, ${lng.toFixed(6)})
