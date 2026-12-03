@@ -1981,8 +1981,8 @@ function CampusNavigatorApp() {
                   Confirm Group B exploration ends at 12:00 PM
                 </label>
                 <label className="block text-[10px] font-semibold">
-                  Group B Mime Show end (12:10–12:30 PM)
-                  <input type="time" min="12:10" max="12:30" value={adminSettingsDraft.groupBMimeEndTime} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupBMimeEndTime: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                  Group B Mime Show end (12:10–12:25 PM)
+                  <input type="time" min="12:10" max="12:25" value={adminSettingsDraft.groupBMimeEndTime} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupBMimeEndTime: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
                 </label>
                 <label className="block text-[10px] font-semibold">
                   Group C 3:50 PM conflict resolution
@@ -1993,8 +1993,8 @@ function CampusNavigatorApp() {
                   </select>
                 </label>
                 <label className="block text-[10px] font-semibold">
-                  Group C Mime Show end (3:50–4:00 PM)
-                  <input type="time" min="15:50" max="16:00" value={adminSettingsDraft.groupCMimeEndTime} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupCMimeEndTime: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                  Group C Mime Show end (3:50–3:55 PM)
+                  <input type="time" min="15:50" max="15:55" value={adminSettingsDraft.groupCMimeEndTime} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupCMimeEndTime: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
                 </label>
                 <label className="block text-[10px] font-semibold">
                   GPS destination arrival radius (metres)
