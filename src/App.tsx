@@ -46,6 +46,8 @@ import {
   type ComputedCampusRoute,
 } from './utils/pathfinding';
 import type { CampusTrafficSnapshot } from './utils/trafficDensity';
+import { ZEPHYR_GROUPS, groupIdFromPath, getDateInKolkata, getMinutesInKolkata } from './data/zephyrConfig';
+import { resolveZephyrNavigation } from './utils/zephyrSchedule';
 
 class CampusErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -107,10 +109,8 @@ function readPageFromLocation(): 'user' | 'admin' {
 
 function readRouteModeFromLocation(): 'green' | 'red' | 'blue' {
   if (typeof window === 'undefined') return 'green';
-  const path = window.location.pathname.toLowerCase();
-  if (path.includes('-red')) return 'red';
-  if (path.includes('-blue')) return 'blue';
-  return 'green';
+  const groupId = groupIdFromPath(window.location.pathname);
+  return ZEPHYR_GROUPS[groupId].routeMode;
 }
 
 function speakText(message: string, onEnd?: () => void) {
@@ -278,11 +278,13 @@ function CampusNavigatorApp() {
     if (typeof window !== 'undefined') {
       let targetUrl = '/campus-map';
       if (page === 'admin') {
-        targetUrl = '/admin';
+        targetUrl = '/admin-traffic';
       } else if (mode === 'red') {
-        targetUrl = '/campus-map-red';
+        targetUrl = '/group-b';
       } else if (mode === 'blue') {
-        targetUrl = '/campus-map-blue';
+        targetUrl = '/group-c';
+      } else {
+        targetUrl = '/group-a';
       }
       if (window.location.pathname !== targetUrl) {
         window.history.pushState({}, '', targetUrl);
@@ -923,10 +925,12 @@ function CampusNavigatorApp() {
   const isNight = theme === 'night';
   const isAdmin = activePage === 'admin';
   const originUrl = typeof window !== 'undefined' ? window.location.origin : '';
-  const campusMapGreenUrl = `${originUrl}/campus-map`;
-  const campusMapRedUrl = `${originUrl}/campus-map-red`;
-  const campusMapBlueUrl = `${originUrl}/campus-map-blue`;
-  const adminTrafficFullUrl = `${originUrl}/admin`;
+  const campusMapGreenUrl = `${originUrl}/group-a`;
+  const campusMapRedUrl = `${originUrl}/group-b`;
+  const campusMapBlueUrl = `${originUrl}/group-c`;
+  const adminTrafficFullUrl = `${originUrl}/admin-traffic`;
+  const activeGroupId = routeMode === 'red' ? 'B' : routeMode === 'blue' ? 'C' : 'A';
+  const activeGroup = ZEPHYR_GROUPS[activeGroupId];
 
   return (
     <main
@@ -974,6 +978,16 @@ function CampusNavigatorApp() {
 
             {!isAdmin && (
               <div
+                data-testid="active-group-badge"
+                className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-extrabold"
+                style={{ backgroundColor: `${activeGroup.lightColour}33`, color: activeGroup.colour, border: `1px solid ${activeGroup.colour}66` }}
+              >
+                {activeGroup.label}
+              </div>
+            )}
+
+            {!isAdmin && (
+              <div
                 data-testid="gps-status-text"
                 className={`hidden items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold md:inline-flex ${
                   gpsBoundaryDisplay.tone === 'inside'
@@ -1002,7 +1016,7 @@ function CampusNavigatorApp() {
                 className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white dark:bg-indigo-900"
               >
                 <ShieldCheck className="h-3 w-3 text-sky-400" />
-                <span>Admin Crowd Monitor</span>
+                <span>Admin Traffic Monitoring</span>
               </div>
             )}
           </div>
@@ -1486,7 +1500,7 @@ function CampusNavigatorApp() {
                       <span>{copiedLinkKey === 'user' ? 'Copied' : 'Copy'}</span>
                     </button>
                     <a
-                      href="/campus-map"
+                      href="/group-a"
                       onClick={(e) => {
                         e.preventDefault();
                         navigateToPage('user', 'green');
@@ -1520,7 +1534,7 @@ function CampusNavigatorApp() {
                       <span>{copiedLinkKey === 'red' ? 'Copied' : 'Copy'}</span>
                     </button>
                     <a
-                      href="/campus-map-red"
+                      href="/group-b"
                       onClick={(e) => {
                         e.preventDefault();
                         navigateToPage('user', 'red');
@@ -1554,7 +1568,7 @@ function CampusNavigatorApp() {
                       <span>{copiedLinkKey === 'blue' ? 'Copied' : 'Copy'}</span>
                     </button>
                     <a
-                      href="/campus-map-blue"
+                      href="/group-c"
                       onClick={(e) => {
                         e.preventDefault();
                         navigateToPage('user', 'blue');
@@ -1588,7 +1602,7 @@ function CampusNavigatorApp() {
                       <span>{copiedLinkKey === 'admin' ? 'Copied' : 'Copy'}</span>
                     </button>
                     <a
-                      href="/admin"
+                      href="/admin-traffic"
                       onClick={(e) => {
                         e.preventDefault();
                         navigateToPage('admin');
