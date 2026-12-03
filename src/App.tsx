@@ -392,6 +392,131 @@ function CampusNavigatorApp() {
     setAdminTraffic(null);
   }, []);
 
+  const handleSaveAdminSettings = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setAdminSettingsMessage(null);
+    const toMinutes = (value: string): number | null => {
+      const match = /^(\\d{2}):(\\d{2})$/.exec(value);
+      if (!match) return null;
+      return Number(match[1]) * 60 + Number(match[2]);
+    };
+    const payload = {
+      eventDate: adminSettingsDraft.eventDate || null,
+      groupBExplorationEndConfirmed: adminSettingsDraft.groupBExplorationEndConfirmed,
+      groupBMimeEndMinutes: toMinutes(adminSettingsDraft.groupBMimeEndTime),
+      groupCMimeAndDispersalResolution: adminSettingsDraft.groupCMimeAndDispersalResolution || null,
+      groupCMimeEndMinutes: toMinutes(adminSettingsDraft.groupCMimeEndTime),
+      arrivalRadiusMeters: adminSettingsDraft.arrivalRadiusMeters === '' ? null : Number(adminSettingsDraft.arrivalRadiusMeters),
+    };
+    try {
+      const response = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setAdminSettingsMessage(typeof data.error === 'string' ? data.error : 'Could not save event settings.');
+        return;
+      }
+      setZephyrSettings({
+        eventDate: payload.eventDate,
+        groupBExplorationEndConfirmed: payload.groupBExplorationEndConfirmed,
+        groupBMimeEndMinutes: payload.groupBMimeEndMinutes,
+        groupCMimeAndDispersalResolution: payload.groupCMimeAndDispersalResolution,
+        groupCMimeEndMinutes: payload.groupCMimeEndMinutes,
+        arrivalRadiusMeters: payload.arrivalRadiusMeters,
+      });
+      setAdminSettingsMessage('Event and navigation settings saved to the shared database.');
+    } catch {
+      setAdminSettingsMessage('Could not contact the shared administrator settings service.');
+    }
+  }, [adminSettingsDraft]);
+
+  const handleSaveZoneSettings = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setAdminZoneSettingsMessage(null);
+    const settings = Object.entries(adminZoneSettingsDraft).map(([zoneId, value]) => ({
+      zoneId,
+      capacity: value.capacity === '' ? null : Number(value.capacity),
+      moderateThresholdPercent: Number(value.moderateThresholdPercent),
+      highThresholdPercent: Number(value.highThresholdPercent),
+    }));
+    try {
+      const response = await fetch('/api/admin/zone-settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ settings }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setAdminZoneSettingsMessage(typeof data.error === 'string' ? data.error : 'Could not save zone capacities.');
+        return;
+      }
+      setAdminZoneSettingsMessage(`Saved settings for ${data.zonesUpdated} mapped campus zones.`);
+    } catch {
+      setAdminZoneSettingsMessage('Could not contact the traffic-zone settings service.');
+    }
+  }, [adminZoneSettingsDraft]);
+
+  useEffect(() => {
+    if (activePage !== 'admin' || adminAuthorized !== true) return;
+    let cancelled = false;
+    void fetch('/api/admin/settings', { cache: 'no-store' })
+      .then(async (response) => ({ response, data: await response.json().catch(() => ({})) }))
+      .then(({ response, data }) => {
+        if (cancelled) return;
+        if (!response.ok) {
+          setAdminSettingsMessage(typeof data.error === 'string' ? data.error : 'Could not load administrator settings.');
+          return;
+        }
+        setAdminSettingsStorageAvailable(data.storageConfigured === true);
+        const settings = data.settings ?? {};
+        setAdminSettingsDraft((previous) => ({
+          ...previous,
+          eventDate: typeof settings.eventDate === 'string' ? settings.eventDate : '',
+          groupBExplorationEndConfirmed: settings.groupBExplorationEndConfirmed === true,
+          groupBMimeEndTime: typeof settings.groupBMimeEndMinutes === 'number'
+            ? String(Math.floor(settings.groupBMimeEndMinutes / 60)).padStart(2, '0') + ':' + String(settings.groupBMimeEndMinutes % 60).padStart(2, '0')
+            : '',
+          groupCMimeAndDispersalResolution:
+            settings.groupCMimeAndDispersalResolution === 'mime-then-dispersal' || settings.groupCMimeAndDispersalResolution === 'dispersal-only'
+              ? settings.groupCMimeAndDispersalResolution
+              : '',
+          groupCMimeEndTime: typeof settings.groupCMimeEndMinutes === 'number'
+            ? String(Math.floor(settings.groupCMimeEndMinutes / 60)).padStart(2, '0') + ':' + String(settings.groupCMimeEndMinutes % 60).padStart(2, '0')
+            : '',
+          arrivalRadiusMeters: typeof settings.arrivalRadiusMeters === 'number' ? String(settings.arrivalRadiusMeters) : '',
+        }));
+      })
+      .catch(() => {
+        if (!cancelled) setAdminSettingsMessage('Could not contact administrator settings storage.');
+      });
+
+    void fetch('/api/admin/zone-settings', { cache: 'no-store' })
+      .then(async (response) => ({ response, data: await response.json().catch(() => ({})) }))
+      .then(({ response, data }) => {
+        if (cancelled) return;
+        if (!response.ok) {
+          setAdminZoneSettingsMessage(typeof data.error === 'string' ? data.error : 'Zone capacity settings are unavailable.');
+          return;
+        }
+        const next: Record<string, { capacity: string; moderateThresholdPercent: string; highThresholdPercent: string }> = {};
+        for (const item of (data.settings ?? []) as Array<{ zone_id: string; capacity: number | null; moderate_threshold_percent: number; high_threshold_percent: number }>) {
+          next[item.zone_id] = {
+            capacity: item.capacity === null ? '' : String(item.capacity),
+            moderateThresholdPercent: String(item.moderate_threshold_percent ?? 60),
+            highThresholdPercent: String(item.high_threshold_percent ?? 85),
+          };
+        }
+        setAdminZoneSettingsDraft(next);
+      })
+      .catch(() => {
+        if (!cancelled) setAdminZoneSettingsMessage('Could not load zone capacity settings.');
+      });
+    return () => { cancelled = true; };
+  }, [activePage, adminAuthorized]);
+
   useEffect(() => {
     const handlePopState = () => {
       setActivePage(readPageFromLocation());
