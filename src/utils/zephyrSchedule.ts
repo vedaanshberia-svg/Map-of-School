@@ -212,8 +212,8 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
       if (groupBMimeEndMinutes === null || groupBMimeEndMinutes === undefined) {
         return decision('schedule-review-required', null, null, 'Administrator confirmation required', 'Group B Mime Show end time is missing. Keep parents at the show; do not start dispersal navigation until its end time is configured.', true, -1, true);
       }
-      if (groupBMimeEndMinutes < minute(12, 10) || groupBMimeEndMinutes > minute(12, 30)) {
-        return decision('schedule-review-required', null, null, 'Invalid Group B show end time', 'The configured Mime Show end time must be between 12:10 PM and 12:30 PM. Dispersal navigation is blocked.', false, -1, true);
+      if (groupBMimeEndMinutes < minute(12, 10) || groupBMimeEndMinutes > minute(12, 25)) {
+        return decision('schedule-review-required', null, null, 'Invalid Group B show end time', 'The configured Mime Show end time must be between 12:10 PM and 12:25 PM. Dispersal navigation is blocked.', false, -1, true);
       }
       if (nowMinutes < groupBMimeEndMinutes) {
         const phase = nowMinutes >= minute(12, 10) && arrivedAtTargetId === 'spot-ensemble' ? 'at-show' : 'going-to-show';
@@ -250,8 +250,8 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
         const phase = arrivedAtTargetId === 'spot-ensemble' ? 'at-show' : 'going-to-show';
         return decision(phase, 'spot-ensemble', 'Mime Show', 'Mime Show · end time needs confirmation', 'Remain at the Mime Show. The administrator must configure its end time before automatic dispersal can begin.', true, -1, true);
       }
-      if (groupCMimeEndMinutes < minute(15, 50) || groupCMimeEndMinutes > minute(16, 0)) {
-        return decision('schedule-review-required', null, null, 'Invalid Group C show end time', 'The Group C Mime Show end time must be between 3:50 PM and 4:00 PM. Dispersal navigation is blocked.', false, -1, true);
+      if (groupCMimeEndMinutes < minute(15, 50) || groupCMimeEndMinutes > minute(15, 55)) {
+        return decision('schedule-review-required', null, null, 'Invalid Group C show end time', 'The Group C Mime Show end time must be between 3:50 PM and 3:55 PM. Dispersal navigation is blocked.', false, -1, true);
       }
       if (nowMinutes < groupCMimeEndMinutes) {
         const phase = nowMinutes >= minute(15, 50) && arrivedAtTargetId === 'spot-ensemble' ? 'at-show' : 'going-to-show';
