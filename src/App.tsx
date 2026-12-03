@@ -394,6 +394,160 @@ function CampusNavigatorApp() {
   const geofenceSamplesRef = useRef({ inside: false, enterCount: 0, exitCount: 0, lastTimestamp: 0 });
   const arrivalSamplesRef = useRef({ targetId: '', count: 0, lastTimestamp: 0 });
 
+  // Shared live clock and administrator-configured event settings.
+  useEffect(() => {
+    const tick = () => setClockNow(Date.now());
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    void fetch('/api/config', { cache: 'no-store' })
+      .then((response) => response.ok ? response.json() : null)
+      .then((config) => {
+        if (!config) return;
+        setZephyrSettings({
+          eventDate: typeof config.zephyrEventDate === 'string' ? config.zephyrEventDate : null,
+          groupBExplorationEndConfirmed: config.groupBExplorationEndConfirmed === true,
+          groupCMimeAndDispersalResolution:
+            config.groupCMimeAndDispersalResolution === 'mime-then-dispersal' ||
+            config.groupCMimeAndDispersalResolution === 'dispersal-only'
+              ? config.groupCMimeAndDispersalResolution
+              : null,
+        });
+      })
+      .catch(() => {});
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    setRegistrationComplete(false);
+    setCompletedPlaceIds([]);
+    setArrivalHoldTargetId(null);
+    arrivalSamplesRef.current = { targetId: '', count: 0, lastTimestamp: 0 };
+  }, [activeGroupId]);
+
+  // GPS boundary hysteresis: enter only after two fresh, reasonably accurate fixes
+  // truly inside the campus polygon; leave only after three fixes well outside it.
+  useEffect(() => {
+    if (activePage !== 'user' || !gpsPosition || !gpsProjection) return;
+    const tracker = geofenceSamplesRef.current;
+    if (gpsPosition.timestamp <= tracker.lastTimestamp) return;
+    tracker.lastTimestamp = gpsPosition.timestamp;
+    const ageMs = Date.now() - gpsPosition.timestamp;
+    if (ageMs < 0 || ageMs > 8_000 || gpsPosition.accuracy > 30) return;
+
+    const exactInside = gpsProjection.distanceToCampusMeters === 0;
+    const reliableOutside = gpsProjection.distanceToCampusMeters >
+      Math.max(15, gpsPosition.accuracy * 1.5);
+
+    if (exactInside) {
+      tracker.enterCount += 1;
+      tracker.exitCount = 0;
+      if (!tracker.inside && tracker.enterCount >= 2) {
+        tracker.inside = true;
+        setGeofenceInside(true);
+      }
+    } else if (reliableOutside) {
+      tracker.exitCount += 1;
+      tracker.enterCount = 0;
+      if (tracker.inside && tracker.exitCount >= 3) {
+        tracker.inside = false;
+        setGeofenceInside(false);
+      }
+    } else {
+      tracker.enterCount = 0;
+      tracker.exitCount = 0;
+    }
+  }, [activePage, gpsPosition, gpsProjection]);
+
+  const kolkataDate = useMemo(() => getDateInKolkata(new Date(clockNow)), [clockNow]);
+  const nowMinutes = useMemo(() => getMinutesInKolkata(new Date(clockNow)), [clockNow]);
+  const eventDateConfigured = Boolean(zephyrSettings.eventDate && zephyrSettings.eventDate === kolkataDate);
+  const scheduleDecision = useMemo(() => resolveZephyrNavigation({
+    groupId: activeGroupId,
+    nowMinutes,
+    eventDateConfigured,
+    onCampus: geofenceInside,
+    registrationComplete,
+    completedPlaceIds,
+    groupBExplorationEndConfirmed: zephyrSettings.groupBExplorationEndConfirmed,
+    groupCMimeAndDispersalResolution: zephyrSettings.groupCMimeAndDispersalResolution,
+  }), [
+    activeGroupId, nowMinutes, eventDateConfigured, geofenceInside, registrationComplete,
+    completedPlaceIds, zephyrSettings.groupBExplorationEndConfirmed,
+    zephyrSettings.groupCMimeAndDispersalResolution,
+  ]);
+
+  // Arrival is a separate condition from the timetable. Only three consecutive,
+  // fresh fixes with device-reported accuracy <= 3m can confirm destination arrival.
+  useEffect(() => {
+    const targetId = scheduleDecision.targetPlaceId;
+    if (!targetId || !gpsPosition || !gpsProjection || !geofenceInside) {
+      arrivalSamplesRef.current = { targetId: targetId || '', count: 0, lastTimestamp: 0 };
+      return;
+    }
+    const tracker = arrivalSamplesRef.current;
+    if (tracker.targetId !== targetId) {
+      tracker.targetId = targetId;
+      tracker.count = 0;
+      tracker.lastTimestamp = 0;
+    }
+    if (gpsPosition.timestamp <= tracker.lastTimestamp) return;
+    tracker.lastTimestamp = gpsPosition.timestamp;
+    const ageMs = Date.now() - gpsPosition.timestamp;
+    if (
+      gpsPosition.source !== 'gps' ||
+      ageMs < 0 ||
+      ageMs > DEFAULT_ARRIVAL_REQUIREMENTS.maximumReadingAgeMs ||
+      gpsPosition.accuracy > DEFAULT_ARRIVAL_REQUIREMENTS.maximumReportedAccuracyMeters
+    ) {
+      tracker.count = 0;
+      return;
+    }
+
+    const resolved = resolveTargetEntrances(targetId);
+    const entrances = resolved.entranceNodeIds
+      .map((nodeId) => WALK_NODES[nodeId]?.local)
+      .filter((point): point is { x: number; z: number } => Boolean(point));
+    const candidates = entrances.length > 0
+      ? entrances
+      : resolved.markerLocal
+        ? [resolved.markerLocal]
+        : CAMPUS_PLACES.find((place) => place.id === targetId)
+          ? [CAMPUS_PLACES.find((place) => place.id === targetId)!.local]
+          : [];
+    if (candidates.length === 0) {
+      tracker.count = 0;
+      return;
+    }
+    const nearestDistance = Math.min(...candidates.map((point) =>
+      Math.hypot(gpsProjection.local.x - point.x, gpsProjection.local.z - point.z),
+    ));
+    if (nearestDistance <= DEFAULT_ARRIVAL_REQUIREMENTS.destinationRadiusMeters) {
+      tracker.count += 1;
+    } else {
+      tracker.count = 0;
+    }
+
+    if (tracker.count < DEFAULT_ARRIVAL_REQUIREMENTS.consecutiveReadings) return;
+    tracker.count = 0;
+    if (scheduleDecision.phase === 'registration') {
+      setRegistrationComplete(true);
+    } else if (scheduleDecision.phase === 'exploration') {
+      setCompletedPlaceIds((previous) =>
+        previous.includes(targetId) ? previous : [...previous, targetId],
+      );
+    } else if (scheduleDecision.holdAfterArrival) {
+      setArrivalHoldTargetId(targetId);
+    }
+  }, [scheduleDecision, gpsPosition, gpsProjection, geofenceInside]);
+
+  useEffect(() => {
+    if (!geofenceInside) {
+      setRegistrationComplete(false);
+      setArrivalHoldTargetId(null);
+      arrivalSamplesRef.current = { targetId: '', count: 0, lastTimestamp: 0 };
+    }
+  }, [geofenceInside]);
+
   // User View Only: send live anonymous GPS heartbeat when on campus
   useEffect(() => {
     if (activePage !== 'user' || !gpsPosition || !gpsProjection?.onCampus) return;
