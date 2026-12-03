@@ -45,7 +45,7 @@ export interface CampusTrafficSnapshot {
     edgeId: string;
     placeName: string;
     visitorCount: number;
-    level: 'yellow' | 'brown' | 'red';
+    level: 'yellow' | 'red';
   }>;
   levelCounts: Record<TrafficLevel, number>;
   updatedAt: number;
