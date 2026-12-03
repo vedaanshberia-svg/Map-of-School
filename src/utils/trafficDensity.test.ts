@@ -66,25 +66,27 @@ test('proportional density scales cleanly for 5,000 active visitors with clear y
   assert.ok(quietSegs.length > 0, 'Uncongested paths must remain blue');
 });
 
-test('classifySegmentTraffic enforces exact 4-color proportions for 100, 3600, 6000, and 10000 active visitors', () => {
-  assert.equal(classifySegmentTraffic(50, 100, 20), 'red', '50 out of 100 people in one place must be red');
+test('classifySegmentTraffic enforces exactly three traffic levels with area-relative thresholds', () => {
+  assert.equal(classifySegmentTraffic(2, 100, 20), 'blue');
+  assert.equal(classifySegmentTraffic(4, 100, 20), 'yellow');
+  assert.equal(classifySegmentTraffic(8, 100, 20), 'red');
   assert.equal(classifySegmentTraffic(25, 100, 20), 'yellow', 'moderate concentration must be yellow');
   assert.equal(classifySegmentTraffic(14, 100, 20), 'yellow', '14 out of 100 people in one place must be yellow');
 
   assert.equal(classifySegmentTraffic(50, 3600, 20), 'blue', '50 out of 3,600 people must remain blue');
   assert.equal(classifySegmentTraffic(140, 3600, 20), 'yellow');
-  assert.equal(classifySegmentTraffic(200, 3600, 20), 'red');
+  assert.equal(classifySegmentTraffic(200, 3600, 20), 'yellow');
   assert.equal(classifySegmentTraffic(280, 3600, 20), 'red');
 
   assert.equal(classifySegmentTraffic(50, 6000, 20), 'blue', '50 out of 6,000 people must remain blue');
   assert.equal(classifySegmentTraffic(230, 6000, 20), 'yellow');
-  assert.equal(classifySegmentTraffic(320, 6000, 20), 'red');
+  assert.equal(classifySegmentTraffic(320, 6000, 20), 'yellow');
   assert.equal(classifySegmentTraffic(450, 6000, 20), 'red');
 
   assert.equal(classifySegmentTraffic(0, 10000, 20), 'blue');
   assert.equal(classifySegmentTraffic(150, 10000, 20), 'blue');
   assert.equal(classifySegmentTraffic(380, 10000, 20), 'yellow');
-  assert.equal(classifySegmentTraffic(520, 10000, 20), 'red');
+  assert.equal(classifySegmentTraffic(520, 10000, 20), 'yellow');
   assert.equal(classifySegmentTraffic(750, 10000, 20), 'red');
 });
 
