@@ -968,9 +968,20 @@ function CampusNavigatorApp() {
 
   const activeRoute = useMemo(() => {
     if (!selectedPlaceId) return null;
-    const origin = gpsPosition ? { lat: gpsPosition.lat, lng: gpsPosition.lng } : null;
+    const origin = gpsPosition
+      ? geofenceInside && gpsProjection
+        ? localToLatLng(gpsProjection.local)
+        : { lat: gpsPosition.lat, lng: gpsPosition.lng }
+      : null;
     return findShortestCampusPath(origin, selectedPlaceId);
-  }, [selectedPlaceId, gpsPosition, zephyrSettings.groupBRegistrationLocalX, zephyrSettings.groupBRegistrationLocalZ]);
+  }, [
+    selectedPlaceId,
+    gpsPosition,
+    gpsProjection,
+    geofenceInside,
+    zephyrSettings.groupBRegistrationLocalX,
+    zephyrSettings.groupBRegistrationLocalZ,
+  ]);
 
   const activeRoutes: ComputedCampusRoute[] = useMemo(() => {
     return activeRoute ? [activeRoute] : [];
