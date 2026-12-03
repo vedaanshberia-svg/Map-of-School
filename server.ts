@@ -10,6 +10,8 @@ import { GoogleGenAI, Type } from '@google/genai';
 import {
   CAMPUS_BUILDINGS,
   CAMPUS_ZONES,
+  WALK_EDGES,
+  WALK_NODES,
 } from './src/data/campusGeometry';
 import {
   computeCampusTrafficDensity,
@@ -172,6 +174,8 @@ interface ZephyrAdminSettings {
   group_c_conflict_resolution: 'mime-then-dispersal' | 'dispersal-only' | null;
   group_c_mime_end_minutes: number | null;
   destination_arrival_radius_meters: number | null;
+  group_b_registration_x: number | null;
+  group_b_registration_z: number | null;
 }
 
 interface TrafficZoneSetting {
@@ -180,6 +184,25 @@ interface TrafficZoneSetting {
   moderate_threshold_percent: number;
   high_threshold_percent: number;
   updated_at?: string;
+}
+
+function isOnGroupBRegistrationPath(x: number, z: number): boolean {
+  const point = { x, z };
+  const edges = WALK_EDGES.filter(([fromId, toId]) => fromId === 'simPathway' || toId === 'simPathway');
+  return edges.some(([fromId, toId]) => {
+    const from = WALK_NODES[fromId]?.local;
+    const to = WALK_NODES[toId]?.local;
+    if (!from || !to) return false;
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    const lengthSquared = dx * dx + dz * dz;
+    const t = lengthSquared > 0
+      ? Math.max(0, Math.min(1, ((point.x - from.x) * dx + (point.z - from.z) * dz) / lengthSquared))
+      : 0;
+    const nearestX = from.x + t * dx;
+    const nearestZ = from.z + t * dz;
+    return Math.hypot(point.x - nearestX, point.z - nearestZ) <= 3;
+  });
 }
 
 function environmentZephyrSettings(): ZephyrAdminSettings {
@@ -196,6 +219,8 @@ function environmentZephyrSettings(): ZephyrAdminSettings {
         : null,
     group_c_mime_end_minutes: parseClockMinutes(process.env.ZEPHYR_GROUP_C_MIME_END),
     destination_arrival_radius_meters: parsePositiveMeters(process.env.ZEPHYR_DESTINATION_ARRIVAL_RADIUS_METERS),
+    group_b_registration_x: null,
+    group_b_registration_z: null,
   };
 }
 
@@ -203,7 +228,7 @@ async function readZephyrAdminSettings(): Promise<ZephyrAdminSettings> {
   const fallback = environmentZephyrSettings();
   if (!hasSharedTrafficStore) return fallback;
   const response = await supabaseRequest(
-    'zephyr_admin_settings?select=event_date,group_b_exploration_end_confirmed,group_b_mime_end_minutes,group_c_conflict_resolution,group_c_mime_end_minutes,destination_arrival_radius_meters&id=eq.1',
+    'zephyr_admin_settings?select=event_date,group_b_exploration_end_confirmed,group_b_mime_end_minutes,group_c_conflict_resolution,group_c_mime_end_minutes,destination_arrival_radius_meters,group_b_registration_x,group_b_registration_z&id=eq.1',
     { method: 'GET', headers: { 'Cache-Control': 'no-store' } },
   );
   if (!response.ok) throw new Error('Could not read administrator settings.');
@@ -516,6 +541,8 @@ app.get('/api/config', async (_req, res) => {
       groupBMimeEndMinutes: settings.group_b_mime_end_minutes,
       groupCMimeEndMinutes: settings.group_c_mime_end_minutes,
       arrivalRadiusMeters: settings.destination_arrival_radius_meters,
+      groupBRegistrationLocalX: settings.group_b_registration_x,
+      groupBRegistrationLocalZ: settings.group_b_registration_z,
       hasSharedTrafficStore,
     });
   } catch {
@@ -536,6 +563,8 @@ app.get('/api/admin/settings', requireAdmin, async (_req, res) => {
         groupCMimeAndDispersalResolution: settings.group_c_conflict_resolution,
         groupCMimeEndMinutes: settings.group_c_mime_end_minutes,
         arrivalRadiusMeters: settings.destination_arrival_radius_meters,
+        groupBRegistrationLocalX: settings.group_b_registration_x,
+        groupBRegistrationLocalZ: settings.group_b_registration_z,
       },
     });
   } catch {
@@ -559,6 +588,10 @@ app.post('/api/admin/settings', requireAdmin, async (req, res) => {
     ? null : Number(body.groupCMimeEndMinutes);
   const arrivalRadius = body.arrivalRadiusMeters === '' || body.arrivalRadiusMeters === null
     ? null : Number(body.arrivalRadiusMeters);
+  const registrationX = body.groupBRegistrationLocalX === '' || body.groupBRegistrationLocalX === null
+    ? null : Number(body.groupBRegistrationLocalX);
+  const registrationZ = body.groupBRegistrationLocalZ === '' || body.groupBRegistrationLocalZ === null
+    ? null : Number(body.groupBRegistrationLocalZ);
 
   const parsedEventDate = typeof eventDate === 'string'
     ? new Date(eventDate + 'T00:00:00.000Z')
@@ -575,6 +608,11 @@ app.post('/api/admin/settings', requireAdmin, async (req, res) => {
     (Number.isInteger(groupCMimeEnd) && groupCMimeEnd >= 950 && groupCMimeEnd <= 955);
   const validRadius = arrivalRadius === null ||
     (Number.isFinite(arrivalRadius) && arrivalRadius >= 1 && arrivalRadius <= 100);
+  const validRegistrationCoordinates =
+    (registrationX === null && registrationZ === null) ||
+    (typeof registrationX === 'number' && Number.isFinite(registrationX) &&
+      typeof registrationZ === 'number' && Number.isFinite(registrationZ) &&
+      isOnGroupBRegistrationPath(registrationX, registrationZ));
 
   if (
     !validDate ||
@@ -583,6 +621,7 @@ app.post('/api/admin/settings', requireAdmin, async (req, res) => {
     !validGroupCResolution ||
     !validGroupCMime ||
     !validRadius ||
+    !validRegistrationCoordinates ||
     (groupCResolution === 'mime-then-dispersal' && groupCMimeEnd === null)
   ) {
     res.status(400).json({ error: 'One or more administrator settings are invalid or incomplete.' });
@@ -597,6 +636,8 @@ app.post('/api/admin/settings', requireAdmin, async (req, res) => {
     group_c_conflict_resolution: groupCResolution,
     group_c_mime_end_minutes: groupCMimeEnd,
     destination_arrival_radius_meters: arrivalRadius,
+    group_b_registration_x: registrationX,
+    group_b_registration_z: registrationZ,
     updated_at: new Date().toISOString(),
   };
   try {
