@@ -605,8 +605,14 @@ function CampusNavigatorApp() {
       tracker.count = 0;
       return;
     }
+    const arrivalProjection = projectGpsToCampusWorld(
+      gpsPosition.rawLat ?? gpsPosition.lat,
+      gpsPosition.rawLng ?? gpsPosition.lng,
+      gpsPosition.accuracy,
+    );
+    const arrivalPoint = arrivalProjection.local;
     const nearestDistance = Math.min(...candidates.map((point) =>
-      Math.hypot(gpsProjection.local.x - point.x, gpsProjection.local.z - point.z),
+      Math.hypot(arrivalPoint.x - point.x, arrivalPoint.z - point.z),
     ));
     if (nearestDistance <= DEFAULT_ARRIVAL_REQUIREMENTS.destinationRadiusMeters) {
       tracker.count += 1;
