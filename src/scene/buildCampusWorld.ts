@@ -70,7 +70,7 @@ export interface GpsBeaconController {
     z: number,
     accuracyMeters: number,
     headingDeg: number | null,
-    onCampus: boolean,
+    hasFix: boolean,
   ) => void;
   tickAnimation: (elapsed: number) => void;
 }
@@ -4247,7 +4247,7 @@ export function buildCampusWorld(
   };
 
   // ---------------------------------------------------------------------------
-  // 12. High-Visibility Neon Cyan + Gold 3D GPS Pointer Beacon (On-Campus Only)
+  // 12. High-Visibility Group-Coloured GPS Pointer Beacon (shown for every valid fix)
   // ---------------------------------------------------------------------------
   const gpsGroup = new THREE.Group();
   gpsGroup.visible = false;
@@ -4479,8 +4479,8 @@ export function buildCampusWorld(
 
   const gpsBeacon: GpsBeaconController = {
     group: gpsGroup,
-    setPose: (x, z, accuracyMeters, headingDeg, onCampus) => {
-      if (onCampus) {
+    setPose: (x, z, accuracyMeters, headingDeg, hasFix) => {
+      if (hasFix) {
         gpsGroup.visible = true;
         gpsGroup.position.set(x, 0, z);
         const clampedR = Math.max(2.8, Math.min(8.0, accuracyMeters));
