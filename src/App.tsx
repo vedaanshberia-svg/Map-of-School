@@ -1958,6 +1958,103 @@ function CampusNavigatorApp() {
         )}
       </header>
 
+      {isAdmin && adminAuthorized === true && (
+        <details className="pointer-events-auto fixed bottom-3 left-3 z-30 w-[min(760px,calc(100vw-1.5rem))] overflow-hidden rounded-xl border border-slate-200 bg-white/95 text-slate-900 shadow-2xl backdrop-blur-sm dark:border-indigo-400/40 dark:bg-[#111438]/95 dark:text-slate-50">
+          <summary className="cursor-pointer px-3 py-2.5 text-xs font-extrabold text-slate-900 dark:text-white">
+            Administrator settings · event timetable, GPS arrival and zone capacity
+          </summary>
+          <div className="max-h-[58vh] space-y-4 overflow-y-auto border-t border-slate-200 p-3 dark:border-indigo-500/30">
+            <form onSubmit={handleSaveAdminSettings} className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[11px] font-extrabold uppercase tracking-wide text-slate-700 dark:text-indigo-100">Official event settings · Asia/Kolkata</h2>
+                <span className={adminSettingsStorageAvailable ? 'text-[10px] font-semibold text-emerald-700 dark:text-emerald-300' : 'text-[10px] font-semibold text-amber-700 dark:text-amber-300'}>
+                  {adminSettingsStorageAvailable ? 'Shared settings database available' : 'Database required for saving settings'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                <label className="block text-[10px] font-semibold">
+                  Event date
+                  <input type="date" value={adminSettingsDraft.eventDate} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, eventDate: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                </label>
+                <label className="flex items-center gap-2 rounded-md border border-slate-200 px-2 py-2 text-[10px] font-semibold dark:border-indigo-400/30">
+                  <input type="checkbox" checked={adminSettingsDraft.groupBExplorationEndConfirmed} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupBExplorationEndConfirmed: event.target.checked }))} />
+                  Confirm Group B exploration ends at 12:00 PM
+                </label>
+                <label className="block text-[10px] font-semibold">
+                  Group B Mime Show end (12:10–12:30 PM)
+                  <input type="time" min="12:10" max="12:30" value={adminSettingsDraft.groupBMimeEndTime} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupBMimeEndTime: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                </label>
+                <label className="block text-[10px] font-semibold">
+                  Group C 3:50 PM conflict resolution
+                  <select value={adminSettingsDraft.groupCMimeAndDispersalResolution} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupCMimeAndDispersalResolution: event.target.value as '' | 'mime-then-dispersal' | 'dispersal-only' }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white">
+                    <option value="">Not confirmed</option>
+                    <option value="mime-then-dispersal">Mime Show first, then dispersal</option>
+                    <option value="dispersal-only">Dispersal only</option>
+                  </select>
+                </label>
+                <label className="block text-[10px] font-semibold">
+                  Group C Mime Show end (3:50–4:00 PM)
+                  <input type="time" min="15:50" max="16:00" value={adminSettingsDraft.groupCMimeEndTime} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupCMimeEndTime: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                </label>
+                <label className="block text-[10px] font-semibold">
+                  GPS destination arrival radius (metres)
+                  <input type="number" min="1" max="100" step="0.5" value={adminSettingsDraft.arrivalRadiusMeters} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, arrivalRadiusMeters: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" placeholder="Not configured" />
+                </label>
+              </div>
+              <p className="text-[10px] leading-relaxed text-slate-500 dark:text-indigo-200">
+                Group B exploration remains blocked until noon is confirmed. Group B and Group C dispersal remain blocked until any required Mime Show end time is configured. Arrival requires a fresh GPS fix with reported accuracy of 3 m or better plus the configured radius.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="submit" disabled={!adminSettingsStorageAvailable} className="rounded-md bg-indigo-600 px-3 py-1.5 text-[10px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">Save event settings</button>
+                {adminSettingsMessage && <span role="status" className="text-[10px] text-slate-600 dark:text-indigo-200">{adminSettingsMessage}</span>}
+              </div>
+              {!adminSettingsStorageAvailable && (
+                <p className="text-[10px] text-amber-700 dark:text-amber-300">Apply the supplied Supabase migrations and configure SUPABASE_URL plus SUPABASE_SERVICE_ROLE_KEY to enable these controls.</p>
+              )}
+            </form>
+
+            <form onSubmit={handleSaveZoneSettings} className="space-y-2 border-t border-slate-200 pt-3 dark:border-indigo-500/30">
+              <div>
+                <h3 className="text-[11px] font-extrabold uppercase tracking-wide text-slate-700 dark:text-indigo-100">Mapped zone capacity and traffic thresholds</h3>
+                <p className="mt-1 text-[10px] text-slate-500 dark:text-indigo-200">Only polygons already present in the campus map are listed. Blank capacity keeps the area on relative device-density estimation.</p>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {(adminTraffic?.zones ?? []).map((zone) => {
+                  const setting = adminZoneSettingsDraft[zone.zoneId] ?? {
+                    capacity: zone.configuredCapacity === null ? '' : String(zone.configuredCapacity),
+                    moderateThresholdPercent: String(zone.moderateThresholdPercent ?? 60),
+                    highThresholdPercent: String(zone.highThresholdPercent ?? 85),
+                  };
+                  return (
+                    <div key={zone.zoneId} className="rounded-lg border border-slate-200 p-2 dark:border-indigo-500/30">
+                      <p className="mb-1 truncate text-[10px] font-bold">{zone.zoneName}</p>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <label className="text-[9px] font-semibold">
+                          Capacity
+                          <input type="number" min="1" max="100000" step="1" value={setting.capacity} onChange={(event) => setAdminZoneSettingsDraft((previous) => ({ ...previous, [zone.zoneId]: { ...setting, capacity: event.target.value } }))} className="mt-1 w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[10px] text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" placeholder="—" />
+                        </label>
+                        <label className="text-[9px] font-semibold">
+                          Moderate %
+                          <input type="number" min="1" max="98" step="1" value={setting.moderateThresholdPercent} onChange={(event) => setAdminZoneSettingsDraft((previous) => ({ ...previous, [zone.zoneId]: { ...setting, moderateThresholdPercent: event.target.value } }))} className="mt-1 w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[10px] text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                        </label>
+                        <label className="text-[9px] font-semibold">
+                          High %
+                          <input type="number" min="2" max="100" step="1" value={setting.highThresholdPercent} onChange={(event) => setAdminZoneSettingsDraft((previous) => ({ ...previous, [zone.zoneId]: { ...setting, highThresholdPercent: event.target.value } }))} className="mt-1 w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[10px] text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="submit" disabled={!adminSettingsStorageAvailable || !Object.keys(adminZoneSettingsDraft).length} className="rounded-md bg-indigo-600 px-3 py-1.5 text-[10px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">Save zone capacities</button>
+                {adminZoneSettingsMessage && <span role="status" className="text-[10px] text-slate-600 dark:text-indigo-200">{adminZoneSettingsMessage}</span>}
+              </div>
+            </form>
+          </div>
+        </details>
+      )}
+
       {!isAdmin && (
         <section
           aria-label="Live group navigation status"
