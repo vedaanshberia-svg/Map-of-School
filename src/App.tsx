@@ -643,22 +643,7 @@ function CampusNavigatorApp() {
           groupCMimeEndMinutes: typeof config.groupCMimeEndMinutes === 'number' ? config.groupCMimeEndMinutes : null,
           arrivalRadiusMeters: typeof config.arrivalRadiusMeters === 'number' && config.arrivalRadiusMeters > 0 ? config.arrivalRadiusMeters : null,
         });
-        setAdminSettingsDraft((previous) => ({
-          ...previous,
-          eventDate: typeof config.zephyrEventDate === 'string' ? config.zephyrEventDate : '',
-          groupBExplorationEndConfirmed: config.groupBExplorationEndConfirmed === true,
-          groupBMimeEndTime: typeof config.groupBMimeEndMinutes === 'number'
-            ? String(Math.floor(config.groupBMimeEndMinutes / 60)).padStart(2, '0') + ':' + String(config.groupBMimeEndMinutes % 60).padStart(2, '0')
-            : '',
-          groupCMimeAndDispersalResolution:
-            config.groupCMimeAndDispersalResolution === 'mime-then-dispersal' || config.groupCMimeAndDispersalResolution === 'dispersal-only'
-              ? config.groupCMimeAndDispersalResolution
-              : '',
-          groupCMimeEndTime: typeof config.groupCMimeEndMinutes === 'number'
-            ? String(Math.floor(config.groupCMimeEndMinutes / 60)).padStart(2, '0') + ':' + String(config.groupCMimeEndMinutes % 60).padStart(2, '0')
-            : '',
-          arrivalRadiusMeters: typeof config.arrivalRadiusMeters === 'number' ? String(config.arrivalRadiusMeters) : '',
-        }));
+
       } catch {
         // Keep the last valid configuration during a short connectivity interruption.
       }
