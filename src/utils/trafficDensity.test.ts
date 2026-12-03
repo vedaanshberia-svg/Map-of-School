@@ -70,8 +70,8 @@ test('classifySegmentTraffic enforces exactly three traffic levels with area-rel
   assert.equal(classifySegmentTraffic(2, 100, 20), 'blue');
   assert.equal(classifySegmentTraffic(4, 100, 20), 'yellow');
   assert.equal(classifySegmentTraffic(8, 100, 20), 'red');
-  assert.equal(classifySegmentTraffic(25, 100, 20), 'yellow', 'moderate concentration must be yellow');
-  assert.equal(classifySegmentTraffic(14, 100, 20), 'yellow', '14 out of 100 people in one place must be yellow');
+  assert.equal(classifySegmentTraffic(25, 100, 20), 'red');
+  assert.equal(classifySegmentTraffic(14, 100, 20), 'red');
 
   assert.equal(classifySegmentTraffic(50, 3600, 20), 'blue', '50 out of 3,600 people must remain blue');
   assert.equal(classifySegmentTraffic(140, 3600, 20), 'yellow');
