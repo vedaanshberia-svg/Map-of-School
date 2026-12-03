@@ -442,11 +442,35 @@ app.get('/api/admin/traffic', requireAdmin, async (req, res) => {
     const samples = hasSharedTrafficStore
       ? await readSharedTrafficSamples(now)
       : (pruneStaleVisitors(now), Array.from(activeVisitors.values()));
+    const zoneSettings = hasSharedTrafficStore ? await readTrafficZoneSettings() : [];
     if (hasSharedTrafficStore) await pruneSharedTrafficSamples(now);
-    res.json({
-      ...computeCampusTrafficDensity(samples, now, VISITOR_TTL_MS, groupFilter),
-      storageMode: hasSharedTrafficStore ? 'shared-database' : 'single-process-memory',
+    const byZoneId = new Map(zoneSettings.map((setting) => [setting.zone_id, setting]));
+    const snapshot = computeCampusTrafficDensity(samples, now, VISITOR_TTL_MS, groupFilter);
+    const zones = snapshot.zones.map((zone) => {
+      const setting = byZoneId.get(zone.zoneId);
+      if (!setting || !setting.capacity) return zone;
+      const occupancyPercentage = (zone.visitorCount / setting.capacity) * 100;
+      const trafficLevel = occupancyPercentage >= setting.high_threshold_percent
+        ? 'red'
+        : occupancyPercentage >= setting.moderate_threshold_percent
+          ? 'yellow'
+          : 'blue';
+      return {
+        ...zone,
+        configuredCapacity: setting.capacity,
+        occupancyPercentage: Number(occupancyPercentage.toFixed(1)),
+        trafficLevel,
+        classificationSource: 'configured-capacity' as const,
+        moderateThresholdPercent: setting.moderate_threshold_percent,
+        highThresholdPercent: setting.high_threshold_percent,
+      };
     });
+    const result: CampusTrafficSnapshot & { storageMode: 'shared-database' | 'single-process-memory' } = {
+      ...snapshot,
+      zones,
+      storageMode: hasSharedTrafficStore ? 'shared-database' : 'single-process-memory',
+    };
+    res.json(result);
   } catch {
     res.status(503).json({ error: 'The traffic data store is temporarily unavailable. The dashboard is not showing stale or partial totals.' });
   }
