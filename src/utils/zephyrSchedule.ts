@@ -86,18 +86,6 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
   const group = ZEPHYR_GROUPS[groupId];
   const completed = new Set(completedPlaceIds);
 
-  if (!eventDateConfigured) {
-    return decision(
-      'event-date-not-configured',
-      null,
-      null,
-      'Event date not configured',
-      'The administrator must set the official Zephyr event date before time-based automatic navigation can run.',
-      false,
-      -1,
-      true,
-    );
-  }
   if (!onCampus) {
     return decision(
       'outside-campus',
@@ -114,6 +102,18 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
       group.registrationName,
       'Proceed to registration',
       `You are on campus. Follow the ${group.label} route to ${group.registrationName}.`,
+    );
+  }
+  if (!eventDateConfigured) {
+    return decision(
+      'event-date-not-configured',
+      null,
+      null,
+      'Event date not configured',
+      'The administrator must set the official Zephyr event date before time-based automatic navigation can run.',
+      false,
+      -1,
+      true,
     );
   }
 
