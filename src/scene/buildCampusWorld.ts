@@ -54,7 +54,13 @@ export interface NavigationRouteSpec {
 export interface TrafficSegmentSpec {
   from: LocalPoint;
   to: LocalPoint;
-  level: 'blue' | 'yellow' | 'brown' | 'red';
+  level: 'blue' | 'yellow' | 'red';
+}
+
+export interface TrafficZoneSpec {
+  id: string;
+  points: LocalPoint[];
+  level: 'blue' | 'yellow' | 'red';
 }
 
 export interface GpsBeaconController {
@@ -83,6 +89,7 @@ export interface CampusWorldHandle {
   setNavigationRoute: (points: LocalPoint[] | null, targetLocal: LocalPoint | null) => void;
   setNavigationRoutes: (routes: NavigationRouteSpec[]) => void;
   setTrafficSegments: (segments: TrafficSegmentSpec[]) => void;
+  setTrafficZones: (zones: TrafficZoneSpec[]) => void;
   updateSimulation: (dt: number, elapsed: number) => void;
   dispose: () => void;
 }
@@ -4001,6 +4008,12 @@ export function buildCampusWorld(
   trafficGroup.renderOrder = 7;
   scene.add(trafficGroup);
 
+  // Solid, discrete zone fills. These never use heat-map gradients or individual markers.
+  const trafficZoneGroup = new THREE.Group();
+  trafficZoneGroup.renderOrder = 5;
+  scene.add(trafficZoneGroup);
+  let dynamicTrafficZoneDisposables: Array<{ dispose: () => void }> = [];
+
   const trafficLevelMats: Record<'blue' | 'yellow' | 'brown' | 'red', THREE.MeshStandardMaterial> = {
     blue: trackMat(
       new THREE.MeshStandardMaterial({
@@ -4172,6 +4185,44 @@ export function buildCampusWorld(
       jTo.position.set(seg.to.x, yB + yOffset, seg.to.z);
       jTo.renderOrder = 7;
       trafficGroup.add(jFrom, jTo);
+    }
+  };
+
+  const setTrafficZones = (zones: TrafficZoneSpec[]) => {
+    while (trafficZoneGroup.children.length > 0) {
+      trafficZoneGroup.remove(trafficZoneGroup.children[0]);
+    }
+    dynamicTrafficZoneDisposables.forEach((item) => item.dispose());
+    dynamicTrafficZoneDisposables = [];
+    if (!zones || zones.length === 0) return;
+
+    const colours: Record<TrafficZoneSpec['level'], string> = {
+      blue: '#2563EB',
+      yellow: '#EAB308',
+      red: '#DC2626',
+    };
+    for (const zone of zones) {
+      if (!zone.points || zone.points.length < 3) continue;
+      const shape = createPolygonShape(zone.points);
+      const geometry = new THREE.ShapeGeometry(shape);
+      const material = new THREE.MeshBasicMaterial({
+        color: colours[zone.level],
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      dynamicTrafficZoneDisposables.push(geometry, material);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.y = 0.24;
+      mesh.renderOrder = 5;
+      mesh.frustumCulled = false;
+      mesh.userData.trafficZoneId = zone.id;
+      trafficZoneGroup.add(mesh);
     }
   };
 
@@ -4614,10 +4665,12 @@ export function buildCampusWorld(
     setNavigationRoute,
     setNavigationRoutes,
     setTrafficSegments,
+    setTrafficZones,
     updateSimulation,
     dispose: () => {
       dynamicRouteDisposables.forEach((d) => d.dispose());
       dynamicTrafficDisposables.forEach((d) => d.dispose());
+      dynamicTrafficZoneDisposables.forEach((d) => d.dispose());
       disposables.forEach((d) => d.dispose());
     },
   };
