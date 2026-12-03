@@ -7,7 +7,8 @@ import {
 } from '../data/campusGeometry';
 import { isOnCampus, localDistance, projectPointOntoSegment } from './pathfinding';
 
-export type TrafficLevel = 'blue' | 'yellow' | 'brown' | 'red';
+export type TrafficLevel = 'blue' | 'yellow' | 'red';
+export type TrafficGroupFilter = 'all' | 'A' | 'B' | 'C';
 
 export interface VisitorTelemetrySample {
   sessionId: string;
@@ -15,6 +16,7 @@ export interface VisitorTelemetrySample {
   lng: number;
   accuracy?: number;
   mode?: 'green' | 'blue';
+  groupId?: 'A' | 'B' | 'C';
   updatedAt: number;
 }
 
@@ -34,7 +36,10 @@ export interface EdgeTrafficSummary {
 export interface CampusTrafficSnapshot {
   totalActiveVisitors: number;
   greenRouteCount: number;
+  redRouteCount: number;
   blueRouteCount: number;
+  groupCounts: Record<'A' | 'B' | 'C', number>;
+  groupFilter: TrafficGroupFilter;
   segments: EdgeTrafficSummary[];
   hotspots: Array<{
     edgeId: string;
@@ -106,36 +111,23 @@ export function classifySegmentTraffic(
   totalActiveVisitors: number,
   segmentLengthMeters: number,
 ): TrafficLevel {
-  if (visitorCount <= 0 || totalActiveVisitors < 15) {
-    return 'blue';
-  }
-
-  const effectivePopulation = Math.max(80, totalActiveVisitors);
-  const rawShare = segmentLengthMeters / TOTAL_WALKWAY_LENGTH;
-  const lengthShare = Math.min(0.12, Math.max(0.025, rawShare));
-  const expectedOnSegment = effectivePopulation * lengthShare;
-
-  const yellowMinCount = Math.max(12, Math.ceil(expectedOnSegment * 1.35));
-  const brownMinCount = Math.max(22, Math.ceil(expectedOnSegment * 1.9));
-  const redMinCount = Math.max(35, Math.ceil(expectedOnSegment * 2.6));
-
-  if (visitorCount >= redMinCount) return 'red';
-  if (visitorCount >= brownMinCount) return 'brown';
-  if (visitorCount >= yellowMinCount) return 'yellow';
+  if (visitorCount <= 0 || totalActiveVisitors <= 0) return 'blue';
+  const lengthShare = Math.min(0.12, Math.max(0.025, segmentLengthMeters / TOTAL_WALKWAY_LENGTH));
+  const expectedOnSegment = totalActiveVisitors * lengthShare;
+  const moderateThreshold = Math.max(3, Math.ceil(expectedOnSegment * 1.5));
+  const highThreshold = Math.max(8, Math.ceil(expectedOnSegment * 2.5));
+  if (visitorCount >= highThreshold) return 'red';
+  if (visitorCount >= moderateThreshold) return 'yellow';
   return 'blue';
 }
 
-const LEVEL_PRIORITY: Record<TrafficLevel, number> = {
-  red: 3,
-  brown: 2,
-  yellow: 1,
-  blue: 0,
-};
+const LEVEL_PRIORITY: Record<TrafficLevel, number> = { red: 2, yellow: 1, blue: 0 };
 
 export function computeCampusTrafficDensity(
   samples: VisitorTelemetrySample[],
   now = Date.now(),
   ttlMs = 45_000,
+  groupFilter: TrafficGroupFilter = 'all',
 ): CampusTrafficSnapshot {
   const counts = new Map<string, number>();
   for (const edge of INDEXED_EDGES) {
@@ -144,21 +136,26 @@ export function computeCampusTrafficDensity(
 
   let activeOnCampus = 0;
   let greenRouteCount = 0;
+  let redRouteCount = 0;
   let blueRouteCount = 0;
+  const groupCounts: Record<'A' | 'B' | 'C', number> = { A: 0, B: 0, C: 0 };
 
   for (const sample of samples) {
     if (!Number.isFinite(sample.lat) || !Number.isFinite(sample.lng)) continue;
-    if (now - sample.updatedAt > ttlMs) continue;
+    const age = now - sample.updatedAt;
+    if (age < 0 || age > ttlMs) continue;
+    if (typeof sample.accuracy === 'number' && (!Number.isFinite(sample.accuracy) || sample.accuracy > 30)) continue;
+    const groupId = sample.groupId ?? (sample.mode === 'blue' ? 'C' : 'A');
+    if (groupFilter !== 'all' && groupId !== groupFilter) continue;
 
     const localPt = latLngToLocal({ lat: sample.lat, lng: sample.lng });
     if (!isOnCampus(localPt, 12)) continue;
 
     activeOnCampus += 1;
-    if (sample.mode === 'blue') {
-      blueRouteCount += 1;
-    } else {
-      greenRouteCount += 1;
-    }
+    groupCounts[groupId] += 1;
+    if (groupId === 'B') redRouteCount += 1;
+    else if (groupId === 'C') blueRouteCount += 1;
+    else greenRouteCount += 1;
 
     let bestEdgeId: string | null = null;
     let bestDist = Infinity;
@@ -178,7 +175,6 @@ export function computeCampusTrafficDensity(
   const levelCounts: Record<TrafficLevel, number> = {
     blue: 0,
     yellow: 0,
-    brown: 0,
     red: 0,
   };
 
@@ -203,7 +199,7 @@ export function computeCampusTrafficDensity(
   });
 
   const hotspots = segments
-    .filter((s): s is EdgeTrafficSummary & { level: 'yellow' | 'brown' | 'red' } => s.level !== 'blue')
+    .filter((s): s is EdgeTrafficSummary & { level: 'yellow' | 'red' } => s.level !== 'blue')
     .sort((a, b) => LEVEL_PRIORITY[b.level] - LEVEL_PRIORITY[a.level] || b.visitorCount - a.visitorCount)
     .slice(0, 8)
     .map((s) => ({
@@ -216,7 +212,10 @@ export function computeCampusTrafficDensity(
   return {
     totalActiveVisitors: activeOnCampus,
     greenRouteCount,
+    redRouteCount,
     blueRouteCount,
+    groupCounts,
+    groupFilter,
     segments,
     hotspots,
     levelCounts,
