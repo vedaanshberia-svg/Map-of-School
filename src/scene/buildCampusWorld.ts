@@ -88,6 +88,7 @@ export interface CampusWorldHandle {
   setPointMarkersVisible: (visible: boolean) => void;
   setNavigationRoute: (points: LocalPoint[] | null, targetLocal: LocalPoint | null) => void;
   setNavigationRoutes: (routes: NavigationRouteSpec[]) => void;
+  setCampusPathways: (colorHex: string | null) => void;
   setTrafficSegments: (segments: TrafficSegmentSpec[]) => void;
   setTrafficZones: (zones: TrafficZoneSpec[]) => void;
   updateSimulation: (dt: number, elapsed: number) => void;
@@ -4004,6 +4005,11 @@ export function buildCampusWorld(
   // ---------------------------------------------------------------------------
   // 11b. Admin Traffic Density Area Overlay (Blue = Clear, Yellow = Moderate, Brown = Dense, Red = Heavy)
   // ---------------------------------------------------------------------------
+  const pathwayGroup = new THREE.Group();
+  pathwayGroup.renderOrder = 4;
+  scene.add(pathwayGroup);
+  let dynamicPathwayDisposables: Array<{ dispose: () => void }> = [];
+
   const trafficGroup = new THREE.Group();
   trafficGroup.renderOrder = 7;
   scene.add(trafficGroup);
@@ -4145,6 +4151,61 @@ export function buildCampusWorld(
       jTo.renderOrder = 7;
       trafficGroup.add(jFrom, jTo);
     }
+  };
+
+  const setCampusPathways = (colorHex: string | null) => {
+    while (pathwayGroup.children.length > 0) {
+      pathwayGroup.remove(pathwayGroup.children[0]);
+    }
+    dynamicPathwayDisposables.forEach((item) => item.dispose());
+    dynamicPathwayDisposables = [];
+    if (!colorHex) return;
+
+    const validEdges = WALK_EDGES.flatMap(([fromId, toId]) => {
+      const from = WALK_NODES[fromId]?.local;
+      const to = WALK_NODES[toId]?.local;
+      if (!from || !to) return [];
+      const length = Math.hypot(to.x - from.x, to.z - from.z);
+      return length > 0.5 ? [{ from, to, length }] : [];
+    });
+    if (validEdges.length === 0) return;
+
+    const geometry = new THREE.BoxGeometry(1, 0.065, 1.55);
+    const material = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    dynamicPathwayDisposables.push(geometry, material);
+    const network = new THREE.InstancedMesh(geometry, material, validEdges.length);
+    const position = new THREE.Vector3();
+    const direction = new THREE.Vector3();
+    const quaternion = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    const matrix = new THREE.Matrix4();
+    const xAxis = new THREE.Vector3(1, 0, 0);
+
+    validEdges.forEach((edge, index) => {
+      const midX = (edge.from.x + edge.to.x) / 2;
+      const midZ = (edge.from.z + edge.to.z) / 2;
+      const surfaceY = (getRouteSurfaceY(edge.from.x, edge.from.z) + getRouteSurfaceY(edge.to.x, edge.to.z)) / 2;
+      position.set(midX, surfaceY + 0.2, midZ);
+      direction.set(edge.to.x - edge.from.x, 0, edge.to.z - edge.from.z).normalize();
+      quaternion.setFromUnitVectors(xAxis, direction);
+      scale.set(edge.length, 1, 1);
+      matrix.compose(position, quaternion, scale);
+      network.setMatrixAt(index, matrix);
+    });
+    network.instanceMatrix.needsUpdate = true;
+    network.computeBoundingSphere();
+    network.renderOrder = 4;
+    network.frustumCulled = false;
+    pathwayGroup.add(network);
   };
 
   const setTrafficZones = (zones: TrafficZoneSpec[]) => {
@@ -4623,11 +4684,13 @@ export function buildCampusWorld(
     setPointMarkersVisible,
     setNavigationRoute,
     setNavigationRoutes,
+    setCampusPathways,
     setTrafficSegments,
     setTrafficZones,
     updateSimulation,
     dispose: () => {
       dynamicRouteDisposables.forEach((d) => d.dispose());
+      dynamicPathwayDisposables.forEach((d) => d.dispose());
       dynamicTrafficDisposables.forEach((d) => d.dispose());
       dynamicTrafficZoneDisposables.forEach((d) => d.dispose());
       disposables.forEach((d) => d.dispose());
