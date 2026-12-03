@@ -240,6 +240,7 @@ function CampusNavigatorApp() {
   const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
   const [adminGroupFilter, setAdminGroupFilter] = useState<'all' | 'A' | 'B' | 'C'>('all');
   const [adminSelectedZoneId, setAdminSelectedZoneId] = useState<string | null>(null);
+  const [locationTrackingEnabled, setLocationTrackingEnabled] = useState(false);
   const telemetrySessionId = useMemo(() => getOrCreateTelemetrySessionId(), []);
 
   const {
@@ -247,7 +248,18 @@ function CampusNavigatorApp() {
     position: gpsPosition,
     errorMessage,
     requestPreciseLocation,
-  } = useGeolocation();
+  } = useGeolocation(activePage === 'user' && locationTrackingEnabled);
+
+  const handleEnablePreciseLocation = useCallback(() => {
+    setLocationTrackingEnabled(true);
+    requestPreciseLocation();
+  }, [requestPreciseLocation]);
+
+  const handleStopLocationSharing = useCallback(() => {
+    setLocationTrackingEnabled(false);
+    setGeofenceInside(false);
+    setRegistrationComplete(false);
+  }, []);
 
   const [theme, setTheme] = useState<CampusTheme>('day');
 
@@ -1760,8 +1772,20 @@ function CampusNavigatorApp() {
           {scheduleDecision.scheduleBlocked && (
             <p className="mt-1 rounded-md bg-amber-50 px-2 py-1.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">Administrator confirmation is required before the next automatic transition.</p>
           )}
-          {(!gpsPosition || gpsStatus === 'denied' || gpsStatus === 'error') && (
-            <button type="button" onClick={requestPreciseLocation} className="mt-2 rounded-lg border border-slate-300 px-2.5 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-50 dark:border-indigo-400/40 dark:text-indigo-100 dark:hover:bg-indigo-950">Retry precise location</button>
+          {!locationTrackingEnabled && (
+            <p className="mt-2 text-[10px] leading-relaxed text-slate-600 dark:text-indigo-100/80">
+              Your device GPS is used only while you enable and use this parent navigation page. A recent anonymous device position is used to calculate aggregate campus traffic; the administrator map never shows individual locations or names.
+            </p>
+          )}
+          {(!locationTrackingEnabled || !gpsPosition || gpsStatus === 'denied' || gpsStatus === 'error') && (
+            <button type="button" onClick={handleEnablePreciseLocation} className="mt-2 rounded-lg border border-slate-300 px-2.5 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-50 dark:border-indigo-400/40 dark:text-indigo-100 dark:hover:bg-indigo-950">
+              {locationTrackingEnabled ? 'Retry precise location' : 'Enable GPS navigation'}
+            </button>
+          )}
+          {locationTrackingEnabled && (
+            <button type="button" onClick={handleStopLocationSharing} className="mt-2 ml-2 rounded-lg border border-slate-300 px-2.5 py-1 text-[10px] font-semibold text-slate-600 hover:bg-slate-50 dark:border-indigo-400/40 dark:text-indigo-200 dark:hover:bg-indigo-950">
+              Stop location sharing
+            </button>
           )}
         </section>
       )}
