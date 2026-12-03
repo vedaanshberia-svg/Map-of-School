@@ -11,6 +11,9 @@ export type GeolocationSource = 'gps' | 'network';
 export interface LiveGpsPosition {
   lat: number;
   lng: number;
+  /** Latest device-reported coordinate, kept separately from the smoothed display point. */
+  rawLat?: number;
+  rawLng?: number;
   accuracy: number;
   heading: number | null;
   speed: number | null;
@@ -71,21 +74,22 @@ export function useGeolocation(enabled = true): UseGeolocationReturn {
       const result = filterGpsSample(lastAcceptedSampleRef.current, incoming);
       if (!result.accepted) {
         if (result.reason === 'stationary-suppressed') {
-          const prevAcc = lastAcceptedSampleRef.current?.accuracy ?? result.sample.accuracy;
           lastAcceptedSampleRef.current = result.sample;
           setStatus('granted');
           setErrorMessage(null);
-          if (result.sample.accuracy <= prevAcc - 0.5) {
-            setPosition({
-              lat: result.sample.lat,
-              lng: result.sample.lng,
-              accuracy: incoming.accuracy,
-              heading: incoming.heading,
-              speed: incoming.speed,
-              timestamp: incoming.timestamp,
-              source,
-            });
-          }
+          // Keep the rendered marker anchored, but refresh the actual sample metadata
+          // so arrival validation can inspect each distinct stationary GPS fix.
+          setPosition((previous) => ({
+            lat: previous?.lat ?? result.sample.lat,
+            lng: previous?.lng ?? result.sample.lng,
+            rawLat: incoming.lat,
+            rawLng: incoming.lng,
+            accuracy: incoming.accuracy,
+            heading: incoming.heading,
+            speed: incoming.speed,
+            timestamp: incoming.timestamp,
+            source,
+          }));
         }
         return;
       }
@@ -98,6 +102,8 @@ export function useGeolocation(enabled = true): UseGeolocationReturn {
       setPosition({
         lat: smoothed.lat,
         lng: smoothed.lng,
+        rawLat: incoming.lat,
+        rawLng: incoming.lng,
         // Preserve the accuracy reported by the device for strict arrival checks.
         accuracy: incoming.accuracy,
         heading: incoming.heading,
