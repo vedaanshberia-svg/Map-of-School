@@ -10,7 +10,7 @@ export interface RawGpsSample {
 export interface GpsFilterResult {
   accepted: boolean;
   sample: RawGpsSample;
-  reason: 'initial' | 'moved' | 'refined' | 'stationary-suppressed' | 'outlier-rejected' | 'invalid';
+  reason: 'initial' | 'moved' | 'refined' | 'stationary-suppressed' | 'outlier-rejected' | 'stale' | 'invalid';
   displacementMeters: number;
 }
 
@@ -91,6 +91,16 @@ export function filterGpsSample(
   }
 
   const ageMs = cleanIncoming.timestamp - prevAccepted.timestamp;
+  // Geolocation callbacks can be delivered out of order. Never let an older
+  // or duplicate timestamp move the marker backwards or overwrite a fresh fix.
+  if (ageMs <= 0) {
+    return {
+      accepted: false,
+      sample: prevAccepted,
+      reason: 'stale',
+      displacementMeters: 0,
+    };
+  }
   const displacementMeters = haversineMeters(prevAccepted, cleanIncoming);
 
   // Reject sudden coarse cell-tower/Wi-Fi accuracy spikes when we already hold an accurate fix
