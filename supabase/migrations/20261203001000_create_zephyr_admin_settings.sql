@@ -11,8 +11,8 @@ create table if not exists public.zephyr_admin_settings (
   destination_arrival_radius_meters numeric(6,2)
     check (destination_arrival_radius_meters between 1 and 100),
   updated_at timestamptz not null default now(),
-  check (group_b_mime_end_minutes is null or group_b_mime_end_minutes between 730 and 750),
-  check (group_c_mime_end_minutes is null or group_c_mime_end_minutes between 950 and 960)
+  check (group_b_mime_end_minutes is null or group_b_mime_end_minutes between 730 and 745),
+  check (group_c_mime_end_minutes is null or group_c_mime_end_minutes between 950 and 955)
 );
 
 create table if not exists public.campus_traffic_zone_settings (
