@@ -5,6 +5,7 @@ import { resolveZephyrNavigation } from './zephyrSchedule';
 
 const base = {
   eventDateConfigured: true,
+  eventDateIsToday: true,
   onCampus: true,
   registrationComplete: true,
 } as const;
