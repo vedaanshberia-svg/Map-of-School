@@ -49,6 +49,8 @@ export interface CampusTrafficSnapshot {
     level: 'yellow' | 'red';
   }>;
   levelCounts: Record<TrafficLevel, number>;
+  /** Indicates whether counts are backed by a shared database across instances. */
+  storageMode?: 'shared-database' | 'single-process-memory';
   zones: Array<{
     zoneId: string;
     zoneName: string;
