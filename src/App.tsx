@@ -494,11 +494,16 @@ function CampusNavigatorApp() {
 
   const kolkataDate = useMemo(() => getDateInKolkata(new Date(clockNow)), [clockNow]);
   const nowMinutes = useMemo(() => getMinutesInKolkata(new Date(clockNow)), [clockNow]);
-  const eventDateConfigured = Boolean(zephyrSettings.eventDate && zephyrSettings.eventDate === kolkataDate);
+  const eventDateConfigured = Boolean(zephyrSettings.eventDate);
+  const eventDateIsToday = Boolean(zephyrSettings.eventDate && zephyrSettings.eventDate === kolkataDate);
+  const kolkataClockLabel = useMemo(() => new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true,
+  }).format(new Date(clockNow)), [clockNow]);
   const scheduleDecision = useMemo(() => resolveZephyrNavigation({
     groupId: activeGroupId,
     nowMinutes,
     eventDateConfigured,
+    eventDateIsToday,
     onCampus: geofenceInside,
     registrationComplete,
     completedPlaceIds,
@@ -507,7 +512,7 @@ function CampusNavigatorApp() {
     groupCMimeAndDispersal: zephyrSettings.groupCMimeAndDispersalResolution,
     groupCMimeEndMinutes: zephyrSettings.groupCMimeEndMinutes,
   }), [
-    activeGroupId, nowMinutes, eventDateConfigured, geofenceInside, registrationComplete,
+    activeGroupId, nowMinutes, eventDateConfigured, eventDateIsToday, geofenceInside, registrationComplete,
     completedPlaceIds, zephyrSettings.groupBExplorationEndConfirmed, zephyrSettings.groupBMimeEndMinutes,
     zephyrSettings.groupCMimeAndDispersalResolution, zephyrSettings.groupCMimeEndMinutes,
   ]);
