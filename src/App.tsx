@@ -35,6 +35,7 @@ import { Campus3DCanvas } from './components/Campus3DCanvas';
 import {
   CAMPUS_PLACES,
   CAMPUS_ZONES,
+  WALK_EDGES,
   WALK_NODES,
   projectGpsToCampusWorld,
   type CampusPlace,
@@ -44,6 +45,7 @@ import type { CampusTheme, TrafficZoneSpec } from './scene/buildCampusWorld';
 import {
   findShortestCampusPath,
   findUserCampusContext,
+  projectPointOntoSegment,
   resolveTargetEntrances,
   type ComputedCampusRoute,
 } from './utils/pathfinding';
@@ -424,10 +426,39 @@ function CampusNavigatorApp() {
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, []);
 
-  const gpsProjection = useMemo(() => {
+  const rawGpsProjection = useMemo(() => {
     if (!gpsPosition) return null;
     return projectGpsToCampusWorld(gpsPosition.lat, gpsPosition.lng, gpsPosition.accuracy);
   }, [gpsPosition]);
+
+  // Snap only fresh, reasonably accurate on-campus fixes to an existing walkway
+  // edge. Keep the raw projection for boundary checks and use edge hysteresis to
+  // avoid oscillating between nearby or parallel paths.
+  const gpsProjection = useMemo(() => {
+    if (!rawGpsProjection || !gpsPosition || !geofenceInside || gpsPosition.accuracy > 20) {
+      lastMatchedWalkEdgeRef.current = null;
+      return rawGpsProjection;
+    }
+    const candidates = WALK_EDGES.flatMap(([fromId, toId]) => {
+      const from = WALK_NODES[fromId]?.local;
+      const to = WALK_NODES[toId]?.local;
+      if (!from || !to) return [];
+      const projected = projectPointOntoSegment(rawGpsProjection.local, from, to);
+      return [{ id: fromId + '--' + toId, point: projected.projected, distance: projected.distance }];
+    }).sort((a, b) => a.distance - b.distance);
+    const best = candidates[0];
+    const snapLimit = Math.max(3, Math.min(8, gpsPosition.accuracy * 0.8));
+    if (!best || best.distance > snapLimit) {
+      lastMatchedWalkEdgeRef.current = null;
+      return rawGpsProjection;
+    }
+    const previous = candidates.find((candidate) => candidate.id === lastMatchedWalkEdgeRef.current);
+    const chosen = previous && previous.distance <= best.distance + 2.5 && previous.distance <= snapLimit
+      ? previous
+      : best;
+    lastMatchedWalkEdgeRef.current = chosen.id;
+    return { ...rawGpsProjection, local: chosen.point };
+  }, [rawGpsProjection, gpsPosition, geofenceInside]);
 
   const userCampusContext = useMemo(() => {
     if (!gpsProjection || !gpsProjection.onCampus) return null;
@@ -435,6 +466,7 @@ function CampusNavigatorApp() {
   }, [gpsProjection]);
 
   const prevOnCampusRef = useRef<boolean | null>(null);
+  const lastMatchedWalkEdgeRef = useRef<string | null>(null);
   const lastSpokenHeadlineRef = useRef<string | null>(null);
   const [geofenceEvent, setGeofenceEvent] = useState<'none' | 'entered' | 'left'>('none');
   const geofenceSamplesRef = useRef({ inside: false, enterCount: 0, exitCount: 0, lastTimestamp: 0 });
