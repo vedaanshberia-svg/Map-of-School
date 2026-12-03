@@ -1277,7 +1277,7 @@ function CampusNavigatorApp() {
         viewAngle={viewAngle}
         activeRoute={isAdmin ? null : activeRoute}
         activeRoutes={isAdmin ? [] : activeRoutes}
-        trafficSegments={isAdmin ? adminTraffic?.segments ?? [] : []}
+        trafficSegments={[]}
         trafficZones={isAdmin ? adminTrafficZones : []}
         selectedPlaceId={isAdmin ? null : selectedPlaceId}
         selectedPlaceIds={isAdmin ? [] : selectedPlaceIds}
@@ -1790,7 +1790,10 @@ function CampusNavigatorApp() {
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50/80 px-2.5 py-2 text-[11px] dark:border-indigo-400/30 dark:bg-indigo-950/50">
                 <span className="font-bold text-slate-900 dark:text-white">{selectedTrafficZone.zoneName}</span>
                 <span>{selectedTrafficZone.visitorCount} active devices · {selectedTrafficZone.trafficLevel.toUpperCase()} traffic</span>
-                <span className="text-slate-600 dark:text-indigo-200">Capacity and occupancy percentage are not configured; this is relative device density.</span>
+                <span className="text-slate-600 dark:text-indigo-200">
+                  Capacity: {selectedTrafficZone.configuredCapacity ?? 'not configured'} · Occupancy: {selectedTrafficZone.occupancyPercentage === null ? 'not configured' : `${selectedTrafficZone.occupancyPercentage.toFixed(1)}%`}
+                </span>
+                <span className="text-slate-600 dark:text-indigo-200">Last updated: {new Date(selectedTrafficZone.updatedAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })} IST · relative device-density estimate.</span>
               </div>
             )}
           </div>
