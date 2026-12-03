@@ -54,7 +54,13 @@ export interface NavigationRouteSpec {
 export interface TrafficSegmentSpec {
   from: LocalPoint;
   to: LocalPoint;
-  level: 'blue' | 'yellow' | 'brown' | 'red';
+  level: 'blue' | 'yellow' | 'red';
+}
+
+export interface TrafficZoneSpec {
+  id: string;
+  points: LocalPoint[];
+  level: 'blue' | 'yellow' | 'red';
 }
 
 export interface GpsBeaconController {
@@ -64,7 +70,7 @@ export interface GpsBeaconController {
     z: number,
     accuracyMeters: number,
     headingDeg: number | null,
-    onCampus: boolean,
+    hasFix: boolean,
   ) => void;
   tickAnimation: (elapsed: number) => void;
 }
@@ -82,7 +88,9 @@ export interface CampusWorldHandle {
   setPointMarkersVisible: (visible: boolean) => void;
   setNavigationRoute: (points: LocalPoint[] | null, targetLocal: LocalPoint | null) => void;
   setNavigationRoutes: (routes: NavigationRouteSpec[]) => void;
+  setCampusPathways: (colorHex: string | null) => void;
   setTrafficSegments: (segments: TrafficSegmentSpec[]) => void;
+  setTrafficZones: (zones: TrafficZoneSpec[]) => void;
   updateSimulation: (dt: number, elapsed: number) => void;
   dispose: () => void;
 }
@@ -3997,11 +4005,22 @@ export function buildCampusWorld(
   // ---------------------------------------------------------------------------
   // 11b. Admin Traffic Density Area Overlay (Blue = Clear, Yellow = Moderate, Brown = Dense, Red = Heavy)
   // ---------------------------------------------------------------------------
+  const pathwayGroup = new THREE.Group();
+  pathwayGroup.renderOrder = 4;
+  scene.add(pathwayGroup);
+  let dynamicPathwayDisposables: Array<{ dispose: () => void }> = [];
+
   const trafficGroup = new THREE.Group();
   trafficGroup.renderOrder = 7;
   scene.add(trafficGroup);
 
-  const trafficLevelMats: Record<'blue' | 'yellow' | 'brown' | 'red', THREE.MeshStandardMaterial> = {
+  // Solid, discrete zone fills. These never use heat-map gradients or individual markers.
+  const trafficZoneGroup = new THREE.Group();
+  trafficZoneGroup.renderOrder = 5;
+  scene.add(trafficZoneGroup);
+  let dynamicTrafficZoneDisposables: Array<{ dispose: () => void }> = [];
+
+  const trafficLevelMats: Record<'blue' | 'yellow' | 'red', THREE.MeshStandardMaterial> = {
     blue: trackMat(
       new THREE.MeshStandardMaterial({
         color: '#0284c7',
@@ -4026,18 +4045,6 @@ export function buildCampusWorld(
         polygonOffsetUnits: -4,
       }),
     ),
-    brown: trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#7c2d12',
-        emissive: new THREE.Color('#9a3412'),
-        emissiveIntensity: 1.45,
-        roughness: 0.28,
-        toneMapped: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -4,
-        polygonOffsetUnits: -4,
-      }),
-    ),
     red: trackMat(
       new THREE.MeshStandardMaterial({
         color: '#dc2626',
@@ -4052,7 +4059,7 @@ export function buildCampusWorld(
     ),
   };
 
-  const trafficAreaMats: Record<'blue' | 'yellow' | 'brown' | 'red', THREE.MeshBasicMaterial> = {
+  const trafficAreaMats: Record<'blue' | 'yellow' | 'red', THREE.MeshBasicMaterial> = {
     blue: trackMat(
       new THREE.MeshBasicMaterial({
         color: '#38bdf8',
@@ -4066,14 +4073,6 @@ export function buildCampusWorld(
         color: '#fde047',
         transparent: true,
         opacity: 0.6,
-        depthWrite: false,
-      }),
-    ),
-    brown: trackMat(
-      new THREE.MeshBasicMaterial({
-        color: '#9a3412',
-        transparent: true,
-        opacity: 0.72,
         depthWrite: false,
       }),
     ),
@@ -4115,30 +4114,9 @@ export function buildCampusWorld(
       const yB = getRouteSurfaceY(seg.to.x, seg.to.z);
       const dy = yB - yA;
       const len3d = Math.hypot(dx, dy, dz);
-      const yOffset =
-        seg.level === 'red'
-          ? 0.4
-          : seg.level === 'brown'
-            ? 0.37
-            : seg.level === 'yellow'
-              ? 0.33
-              : 0.26;
-      const lineWidth =
-        seg.level === 'red'
-          ? 3.1
-          : seg.level === 'brown'
-            ? 2.8
-            : seg.level === 'yellow'
-              ? 2.4
-              : 2.0;
-      const areaWidth =
-        seg.level === 'red'
-          ? 9.2
-          : seg.level === 'brown'
-            ? 8.2
-            : seg.level === 'yellow'
-              ? 7.2
-              : 5.0;
+      const yOffset = seg.level === 'red' ? 0.4 : seg.level === 'yellow' ? 0.33 : 0.26;
+      const lineWidth = seg.level === 'red' ? 3.1 : seg.level === 'yellow' ? 2.4 : 2.0;
+      const areaWidth = seg.level === 'red' ? 9.2 : seg.level === 'yellow' ? 7.2 : 5.0;
 
       dirVec.set(dx, dy, dz).normalize();
       const quat = new THREE.Quaternion().setFromUnitVectors(xAxis, dirVec);
@@ -4175,11 +4153,114 @@ export function buildCampusWorld(
     }
   };
 
+  const setCampusPathways = (colorHex: string | null) => {
+    while (pathwayGroup.children.length > 0) {
+      pathwayGroup.remove(pathwayGroup.children[0]);
+    }
+    dynamicPathwayDisposables.forEach((item) => item.dispose());
+    dynamicPathwayDisposables = [];
+    if (!colorHex) return;
+
+    const validEdges = WALK_EDGES.flatMap(([fromId, toId]) => {
+      const from = WALK_NODES[fromId]?.local;
+      const to = WALK_NODES[toId]?.local;
+      if (!from || !to) return [];
+      const length = Math.hypot(to.x - from.x, to.z - from.z);
+      return length > 0.5 ? [{ from, to, length }] : [];
+    });
+    if (validEdges.length === 0) return;
+
+    const geometry = new THREE.BoxGeometry(1, 0.065, 1.55);
+    const material = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    dynamicPathwayDisposables.push(geometry, material);
+    const network = new THREE.InstancedMesh(geometry, material, validEdges.length);
+    const position = new THREE.Vector3();
+    const direction = new THREE.Vector3();
+    const quaternion = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    const matrix = new THREE.Matrix4();
+    const xAxis = new THREE.Vector3(1, 0, 0);
+
+    validEdges.forEach((edge, index) => {
+      const midX = (edge.from.x + edge.to.x) / 2;
+      const midZ = (edge.from.z + edge.to.z) / 2;
+      const surfaceY = (getRouteSurfaceY(edge.from.x, edge.from.z) + getRouteSurfaceY(edge.to.x, edge.to.z)) / 2;
+      position.set(midX, surfaceY + 0.2, midZ);
+      direction.set(edge.to.x - edge.from.x, 0, edge.to.z - edge.from.z).normalize();
+      quaternion.setFromUnitVectors(xAxis, direction);
+      scale.set(edge.length, 1, 1);
+      matrix.compose(position, quaternion, scale);
+      network.setMatrixAt(index, matrix);
+    });
+    network.instanceMatrix.needsUpdate = true;
+    network.computeBoundingSphere();
+    network.renderOrder = 4;
+    network.frustumCulled = false;
+    pathwayGroup.add(network);
+  };
+
+  const setTrafficZones = (zones: TrafficZoneSpec[]) => {
+    while (trafficZoneGroup.children.length > 0) {
+      trafficZoneGroup.remove(trafficZoneGroup.children[0]);
+    }
+    dynamicTrafficZoneDisposables.forEach((item) => item.dispose());
+    dynamicTrafficZoneDisposables = [];
+    if (!zones || zones.length === 0) return;
+
+    const colours: Record<TrafficZoneSpec['level'], string> = {
+      blue: '#2563EB',
+      yellow: '#EAB308',
+      red: '#DC2626',
+    };
+    for (const zone of zones) {
+      if (!zone.points || zone.points.length < 3) continue;
+      const shape = createPolygonShape(zone.points);
+      const geometry = new THREE.ShapeGeometry(shape);
+      const material = new THREE.MeshBasicMaterial({
+        color: colours[zone.level],
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      dynamicTrafficZoneDisposables.push(geometry, material);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.y = 0.24;
+      mesh.renderOrder = 5;
+      mesh.frustumCulled = false;
+      mesh.userData.trafficZoneId = zone.id;
+      trafficZoneGroup.add(mesh);
+    }
+  };
+
   // ---------------------------------------------------------------------------
-  // 12. High-Visibility Neon Cyan + Gold 3D GPS Pointer Beacon (On-Campus Only)
+  // 12. High-Visibility Group-Coloured GPS Pointer Beacon (shown for every valid fix)
   // ---------------------------------------------------------------------------
   const gpsGroup = new THREE.Group();
   gpsGroup.visible = false;
+
+  const isBlueBeacon = initialRouteMode === 'blue';
+  const isRedBeacon = initialRouteMode === 'red';
+  const beaconNeonColor = isBlueBeacon ? '#2563EB' : isRedBeacon ? '#DC2626' : '#16A34A';
+  const beaconNeonEmissive = isBlueBeacon ? '#1D4ED8' : isRedBeacon ? '#B91C1C' : '#15803D';
+  const beaconMintColor = isBlueBeacon ? '#93C5FD' : isRedBeacon ? '#FCA5A5' : '#86EFAC';
+  const beaconMintEmissive = isBlueBeacon ? '#2563EB' : isRedBeacon ? '#DC2626' : '#16A34A';
+  const beaconContrastColor = isBlueBeacon ? '#030712' : isRedBeacon ? '#450a0a' : '#052e16';
+  const beaconBeamColor = isBlueBeacon ? '#2563EB' : isRedBeacon ? '#DC2626' : '#16A34A';
+  const beaconPulseColor = isBlueBeacon ? '#93C5FD' : isRedBeacon ? '#FCA5A5' : '#86EFAC';
 
   const shadowDiscMat = trackMat(
     new THREE.MeshBasicMaterial({
@@ -4196,7 +4277,7 @@ export function buildCampusWorld(
 
   const accDiscMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#22c55e',
+      color: beaconNeonColor,
       transparent: true,
       opacity: 0.20,
       depthWrite: false,
@@ -4209,7 +4290,7 @@ export function buildCampusWorld(
 
   const accRingMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#4ade80',
+      color: beaconMintColor,
       transparent: true,
       opacity: 0.95,
       depthWrite: false,
@@ -4222,7 +4303,7 @@ export function buildCampusWorld(
 
   const pulseWaveMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#4ade80',
+      color: beaconPulseColor,
       transparent: true,
       opacity: 0.90,
       depthWrite: false,
@@ -4233,15 +4314,7 @@ export function buildCampusWorld(
   pulseWave.position.y = 0.2;
   gpsGroup.add(pulseWave);
 
-  const isBlueBeacon = initialRouteMode === 'blue';
-  const isRedBeacon = initialRouteMode === 'red';
-  const beaconNeonColor = isBlueBeacon ? '#2563eb' : isRedBeacon ? '#ef4444' : '#22c55e';
-  const beaconNeonEmissive = isBlueBeacon ? '#1d4ed8' : isRedBeacon ? '#dc2626' : '#22c55e';
-  const beaconMintColor = isBlueBeacon ? '#38bdf8' : isRedBeacon ? '#fca5a5' : '#86efac';
-  const beaconMintEmissive = isBlueBeacon ? '#0284c7' : isRedBeacon ? '#b91c1c' : '#4ade80';
-  const beaconContrastColor = isBlueBeacon ? '#030712' : isRedBeacon ? '#450a0a' : '#052e16';
-  const beaconBeamColor = isBlueBeacon ? '#2563eb' : isRedBeacon ? '#ef4444' : '#22c55e';
-  const beaconPulseColor = isBlueBeacon ? '#60a5fa' : isRedBeacon ? '#f87171' : '#4ade80';
+
 
   const neonGreenMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -4406,8 +4479,8 @@ export function buildCampusWorld(
 
   const gpsBeacon: GpsBeaconController = {
     group: gpsGroup,
-    setPose: (x, z, accuracyMeters, headingDeg, onCampus) => {
-      if (onCampus) {
+    setPose: (x, z, accuracyMeters, headingDeg, hasFix) => {
+      if (hasFix) {
         gpsGroup.visible = true;
         gpsGroup.position.set(x, 0, z);
         const clampedR = Math.max(2.8, Math.min(8.0, accuracyMeters));
@@ -4613,11 +4686,15 @@ export function buildCampusWorld(
     setPointMarkersVisible,
     setNavigationRoute,
     setNavigationRoutes,
+    setCampusPathways,
     setTrafficSegments,
+    setTrafficZones,
     updateSimulation,
     dispose: () => {
       dynamicRouteDisposables.forEach((d) => d.dispose());
+      dynamicPathwayDisposables.forEach((d) => d.dispose());
       dynamicTrafficDisposables.forEach((d) => d.dispose());
+      dynamicTrafficZoneDisposables.forEach((d) => d.dispose());
       disposables.forEach((d) => d.dispose());
     },
   };

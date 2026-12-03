@@ -33,19 +33,27 @@ import {
 } from 'lucide-react';
 import { Campus3DCanvas } from './components/Campus3DCanvas';
 import {
+  CAMPUS_BUILDINGS,
   CAMPUS_PLACES,
+  CAMPUS_ZONES,
+  WALK_EDGES,
   WALK_NODES,
+  localToLatLng,
   projectGpsToCampusWorld,
   type CampusPlace,
 } from './data/campusGeometry';
 import { useGeolocation } from './hooks/useGeolocation';
-import type { CampusTheme } from './scene/buildCampusWorld';
+import type { CampusTheme, TrafficZoneSpec } from './scene/buildCampusWorld';
 import {
   findShortestCampusPath,
   findUserCampusContext,
+  projectPointOntoSegment,
+  resolveTargetEntrances,
   type ComputedCampusRoute,
 } from './utils/pathfinding';
 import type { CampusTrafficSnapshot } from './utils/trafficDensity';
+import { DEFAULT_ARRIVAL_REQUIREMENTS, ZEPHYR_GROUPS, groupIdFromPath, getDateInKolkata, getMinutesInKolkata } from './data/zephyrConfig';
+import { resolveZephyrNavigation } from './utils/zephyrSchedule';
 
 class CampusErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -107,10 +115,8 @@ function readPageFromLocation(): 'user' | 'admin' {
 
 function readRouteModeFromLocation(): 'green' | 'red' | 'blue' {
   if (typeof window === 'undefined') return 'green';
-  const path = window.location.pathname.toLowerCase();
-  if (path.includes('-red')) return 'red';
-  if (path.includes('-blue')) return 'blue';
-  return 'green';
+  const groupId = groupIdFromPath(window.location.pathname);
+  return ZEPHYR_GROUPS[groupId].routeMode;
 }
 
 function speakText(message: string, onEnd?: () => void) {
@@ -217,7 +223,45 @@ const INITIAL_CHAT_MESSAGE: ChatMessage = {
 function CampusNavigatorApp() {
   const [activePage, setActivePage] = useState<'user' | 'admin'>(readPageFromLocation);
   const [routeMode, setRouteMode] = useState<'green' | 'red' | 'blue'>(readRouteModeFromLocation);
+  const activeGroupId = routeMode === 'red' ? 'B' : routeMode === 'blue' ? 'C' : 'A';
+  const activeGroup = ZEPHYR_GROUPS[activeGroupId];
   const [adminTraffic, setAdminTraffic] = useState<CampusTrafficSnapshot | null>(null);
+  const [clockNow, setClockNow] = useState(() => Date.now());
+  const [zephyrSettings, setZephyrSettings] = useState<{
+    eventDate: string | null;
+    groupBExplorationEndConfirmed: boolean;
+    groupBMimeEndMinutes: number | null;
+    groupCMimeAndDispersalResolution: 'mime-then-dispersal' | 'dispersal-only' | null;
+    groupCMimeEndMinutes: number | null;
+    arrivalRadiusMeters: number | null;
+    groupBRegistrationLocalX: number | null;
+    groupBRegistrationLocalZ: number | null;
+  }>({ eventDate: null, groupBExplorationEndConfirmed: false, groupBMimeEndMinutes: null, groupCMimeAndDispersalResolution: null, groupCMimeEndMinutes: null, arrivalRadiusMeters: null, groupBRegistrationLocalX: null, groupBRegistrationLocalZ: null });
+  const [geofenceInside, setGeofenceInside] = useState(false);
+  const [registrationComplete, setRegistrationComplete] = useState(false);
+  const [completedPlaceIds, setCompletedPlaceIds] = useState<string[]>([]);
+  const [arrivalHoldTargetId, setArrivalHoldTargetId] = useState<string | null>(null);
+  const [adminAuthorized, setAdminAuthorized] = useState<boolean | null>(null);
+  const [adminAuthConfigured, setAdminAuthConfigured] = useState<boolean | null>(null);
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
+  const [adminGroupFilter, setAdminGroupFilter] = useState<'all' | 'A' | 'B' | 'C'>('all');
+  const [adminSelectedZoneId, setAdminSelectedZoneId] = useState<string | null>(null);
+  const [adminSettingsDraft, setAdminSettingsDraft] = useState({
+    eventDate: '',
+    groupBExplorationEndConfirmed: false,
+    groupBMimeEndTime: '',
+    groupCMimeAndDispersalResolution: '' as '' | 'mime-then-dispersal' | 'dispersal-only',
+    groupCMimeEndTime: '',
+    arrivalRadiusMeters: '',
+    groupBRegistrationLocalX: String(CAMPUS_PLACES.find((place) => place.id === 'spot-simulation-pathway')?.local.x ?? ''),
+    groupBRegistrationLocalZ: String(CAMPUS_PLACES.find((place) => place.id === 'spot-simulation-pathway')?.local.z ?? ''),
+  });
+  const [adminSettingsStorageAvailable, setAdminSettingsStorageAvailable] = useState(false);
+  const [adminSettingsMessage, setAdminSettingsMessage] = useState<string | null>(null);
+  const [adminZoneSettingsDraft, setAdminZoneSettingsDraft] = useState<Record<string, { capacity: string; moderateThresholdPercent: string; highThresholdPercent: string }>>({});
+  const [adminZoneSettingsMessage, setAdminZoneSettingsMessage] = useState<string | null>(null);
+  const [locationTrackingEnabled, setLocationTrackingEnabled] = useState(false);
   const telemetrySessionId = useMemo(() => getOrCreateTelemetrySessionId(), []);
 
   const {
@@ -225,7 +269,24 @@ function CampusNavigatorApp() {
     position: gpsPosition,
     errorMessage,
     requestPreciseLocation,
-  } = useGeolocation();
+  } = useGeolocation(activePage === 'user' && locationTrackingEnabled);
+
+  const handleEnablePreciseLocation = useCallback(() => {
+    setLocationTrackingEnabled(true);
+    requestPreciseLocation();
+  }, [requestPreciseLocation]);
+
+  const handleStopLocationSharing = useCallback(() => {
+    void fetch('/api/telemetry/leave', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: telemetrySessionId }),
+      keepalive: true,
+    }).catch(() => {});
+    setLocationTrackingEnabled(false);
+    setGeofenceInside(false);
+    setRegistrationComplete(false);
+  }, [telemetrySessionId]);
 
   const [theme, setTheme] = useState<CampusTheme>('day');
 
@@ -278,14 +339,18 @@ function CampusNavigatorApp() {
     if (typeof window !== 'undefined') {
       let targetUrl = '/campus-map';
       if (page === 'admin') {
-        targetUrl = '/admin';
+        targetUrl = '/admin-traffic';
       } else if (mode === 'red') {
-        targetUrl = '/campus-map-red';
+        targetUrl = '/group-b';
       } else if (mode === 'blue') {
-        targetUrl = '/campus-map-blue';
+        targetUrl = '/group-c';
+      } else {
+        targetUrl = '/group-a';
       }
       if (window.location.pathname !== targetUrl) {
-        window.history.pushState({}, '', targetUrl);
+        // Each parent URL boots the map with its own group-specific route and
+        // GPS pointer materials; a full navigation prevents stale group colours.
+        window.location.assign(targetUrl);
       }
     }
   }, []);
@@ -303,6 +368,173 @@ function CampusNavigatorApp() {
       setCopiedLinkKey(null);
     }
   }, []);
+
+  const handleAdminLogin = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setAdminLoginError(null);
+    try {
+      const response = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: adminPassword }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setAdminLoginError(typeof data.error === 'string' ? data.error : 'Administrator sign-in failed.');
+        return;
+      }
+      setAdminAuthorized(true);
+      setAdminAuthConfigured(true);
+      setAdminPassword('');
+    } catch {
+      setAdminLoginError('Could not contact the administrator sign-in service.');
+    }
+  }, [adminPassword]);
+
+  const handleAdminLogout = useCallback(async () => {
+    await fetch('/api/admin/logout', { method: 'POST' }).catch(() => {});
+    setAdminAuthorized(false);
+    setAdminTraffic(null);
+  }, []);
+
+  const handleSaveAdminSettings = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setAdminSettingsMessage(null);
+    const toMinutes = (value: string): number | null => {
+      const [hourText, minuteText, extra] = value.split(':');
+      if (extra !== undefined || hourText === undefined || minuteText === undefined) return null;
+      const hour = Number(hourText);
+      const minute = Number(minuteText);
+      if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+      return hour * 60 + minute;
+    };
+    const payload = {
+      eventDate: adminSettingsDraft.eventDate || null,
+      groupBExplorationEndConfirmed: adminSettingsDraft.groupBExplorationEndConfirmed,
+      groupBMimeEndMinutes: toMinutes(adminSettingsDraft.groupBMimeEndTime),
+      groupCMimeAndDispersalResolution: adminSettingsDraft.groupCMimeAndDispersalResolution || null,
+      groupCMimeEndMinutes: toMinutes(adminSettingsDraft.groupCMimeEndTime),
+      arrivalRadiusMeters: adminSettingsDraft.arrivalRadiusMeters === '' ? null : Number(adminSettingsDraft.arrivalRadiusMeters),
+      groupBRegistrationLocalX: Number(adminSettingsDraft.groupBRegistrationLocalX),
+      groupBRegistrationLocalZ: Number(adminSettingsDraft.groupBRegistrationLocalZ),
+    };
+    try {
+      const response = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setAdminSettingsMessage(typeof data.error === 'string' ? data.error : 'Could not save event settings.');
+        return;
+      }
+      setZephyrSettings({
+        eventDate: payload.eventDate,
+        groupBExplorationEndConfirmed: payload.groupBExplorationEndConfirmed,
+        groupBMimeEndMinutes: payload.groupBMimeEndMinutes,
+        groupCMimeAndDispersalResolution: payload.groupCMimeAndDispersalResolution,
+        groupCMimeEndMinutes: payload.groupCMimeEndMinutes,
+        arrivalRadiusMeters: payload.arrivalRadiusMeters,
+        groupBRegistrationLocalX: payload.groupBRegistrationLocalX,
+        groupBRegistrationLocalZ: payload.groupBRegistrationLocalZ,
+      });
+      const redRegistration = CAMPUS_PLACES.find((place) => place.id === 'spot-simulation-pathway');
+      if (redRegistration) {
+        redRegistration.local = { x: payload.groupBRegistrationLocalX, z: payload.groupBRegistrationLocalZ };
+        redRegistration.latLng = localToLatLng(redRegistration.local);
+      }
+      setAdminSettingsMessage('Event and navigation settings saved to the shared database.');
+    } catch {
+      setAdminSettingsMessage('Could not contact the shared administrator settings service.');
+    }
+  }, [adminSettingsDraft]);
+
+  const handleSaveZoneSettings = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setAdminZoneSettingsMessage(null);
+    const settings = Object.entries(adminZoneSettingsDraft).map(([zoneId, value]) => ({
+      zoneId,
+      capacity: value.capacity === '' ? null : Number(value.capacity),
+      moderateThresholdPercent: Number(value.moderateThresholdPercent),
+      highThresholdPercent: Number(value.highThresholdPercent),
+    }));
+    try {
+      const response = await fetch('/api/admin/zone-settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ settings }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setAdminZoneSettingsMessage(typeof data.error === 'string' ? data.error : 'Could not save zone capacities.');
+        return;
+      }
+      setAdminZoneSettingsMessage(`Saved settings for ${data.zonesUpdated} mapped campus zones.`);
+    } catch {
+      setAdminZoneSettingsMessage('Could not contact the traffic-zone settings service.');
+    }
+  }, [adminZoneSettingsDraft]);
+
+  useEffect(() => {
+    if (activePage !== 'admin' || adminAuthorized !== true) return;
+    let cancelled = false;
+    void fetch('/api/admin/settings', { cache: 'no-store' })
+      .then(async (response) => ({ response, data: await response.json().catch(() => ({})) }))
+      .then(({ response, data }) => {
+        if (cancelled) return;
+        if (!response.ok) {
+          setAdminSettingsMessage(typeof data.error === 'string' ? data.error : 'Could not load administrator settings.');
+          return;
+        }
+        setAdminSettingsStorageAvailable(data.storageConfigured === true);
+        const settings = data.settings ?? {};
+        setAdminSettingsDraft((previous) => ({
+          ...previous,
+          eventDate: typeof settings.eventDate === 'string' ? settings.eventDate : '',
+          groupBExplorationEndConfirmed: settings.groupBExplorationEndConfirmed === true,
+          groupBMimeEndTime: typeof settings.groupBMimeEndMinutes === 'number'
+            ? String(Math.floor(settings.groupBMimeEndMinutes / 60)).padStart(2, '0') + ':' + String(settings.groupBMimeEndMinutes % 60).padStart(2, '0')
+            : '',
+          groupCMimeAndDispersalResolution:
+            settings.groupCMimeAndDispersalResolution === 'mime-then-dispersal' || settings.groupCMimeAndDispersalResolution === 'dispersal-only'
+              ? settings.groupCMimeAndDispersalResolution
+              : '',
+          groupCMimeEndTime: typeof settings.groupCMimeEndMinutes === 'number'
+            ? String(Math.floor(settings.groupCMimeEndMinutes / 60)).padStart(2, '0') + ':' + String(settings.groupCMimeEndMinutes % 60).padStart(2, '0')
+            : '',
+          arrivalRadiusMeters: typeof settings.arrivalRadiusMeters === 'number' ? String(settings.arrivalRadiusMeters) : '',
+          groupBRegistrationLocalX: typeof settings.groupBRegistrationLocalX === 'number' ? String(settings.groupBRegistrationLocalX) : previous.groupBRegistrationLocalX,
+          groupBRegistrationLocalZ: typeof settings.groupBRegistrationLocalZ === 'number' ? String(settings.groupBRegistrationLocalZ) : previous.groupBRegistrationLocalZ,
+        }));
+      })
+      .catch(() => {
+        if (!cancelled) setAdminSettingsMessage('Could not contact administrator settings storage.');
+      });
+
+    void fetch('/api/admin/zone-settings', { cache: 'no-store' })
+      .then(async (response) => ({ response, data: await response.json().catch(() => ({})) }))
+      .then(({ response, data }) => {
+        if (cancelled) return;
+        if (!response.ok) {
+          setAdminZoneSettingsMessage(typeof data.error === 'string' ? data.error : 'Zone capacity settings are unavailable.');
+          return;
+        }
+        const next: Record<string, { capacity: string; moderateThresholdPercent: string; highThresholdPercent: string }> = {};
+        for (const item of (data.settings ?? []) as Array<{ zone_id: string; capacity: number | null; moderate_threshold_percent: number; high_threshold_percent: number }>) {
+          next[item.zone_id] = {
+            capacity: item.capacity === null ? '' : String(item.capacity),
+            moderateThresholdPercent: String(item.moderate_threshold_percent ?? 60),
+            highThresholdPercent: String(item.high_threshold_percent ?? 85),
+          };
+        }
+        setAdminZoneSettingsDraft(next);
+      })
+      .catch(() => {
+        if (!cancelled) setAdminZoneSettingsMessage('Could not load zone capacity settings.');
+      });
+    return () => { cancelled = true; };
+  }, [activePage, adminAuthorized]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -358,10 +590,41 @@ function CampusNavigatorApp() {
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, []);
 
-  const gpsProjection = useMemo(() => {
+  const lastMatchedWalkEdgeRef = useRef<string | null>(null);
+
+  const rawGpsProjection = useMemo(() => {
     if (!gpsPosition) return null;
     return projectGpsToCampusWorld(gpsPosition.lat, gpsPosition.lng, gpsPosition.accuracy);
   }, [gpsPosition]);
+
+  // Snap only fresh, reasonably accurate on-campus fixes to an existing walkway
+  // edge. Keep the raw projection for boundary checks and use edge hysteresis to
+  // avoid oscillating between nearby or parallel paths.
+  const gpsProjection = useMemo(() => {
+    if (!rawGpsProjection || !gpsPosition || !geofenceInside || gpsPosition.accuracy > 20) {
+      lastMatchedWalkEdgeRef.current = null;
+      return rawGpsProjection;
+    }
+    const candidates = WALK_EDGES.flatMap(([fromId, toId]) => {
+      const from = WALK_NODES[fromId]?.local;
+      const to = WALK_NODES[toId]?.local;
+      if (!from || !to) return [];
+      const projected = projectPointOntoSegment(rawGpsProjection.local, from, to);
+      return [{ id: fromId + '--' + toId, point: projected.projected, distance: projected.distance }];
+    }).sort((a, b) => a.distance - b.distance);
+    const best = candidates[0];
+    const snapLimit = Math.max(3, Math.min(8, gpsPosition.accuracy * 0.8));
+    if (!best || best.distance > snapLimit) {
+      lastMatchedWalkEdgeRef.current = null;
+      return rawGpsProjection;
+    }
+    const previous = candidates.find((candidate) => candidate.id === lastMatchedWalkEdgeRef.current);
+    const chosen = previous && previous.distance <= best.distance + 2.5 && previous.distance <= snapLimit
+      ? previous
+      : best;
+    lastMatchedWalkEdgeRef.current = chosen.id;
+    return { ...rawGpsProjection, local: chosen.point };
+  }, [rawGpsProjection, gpsPosition, geofenceInside]);
 
   const userCampusContext = useMemo(() => {
     if (!gpsProjection || !gpsProjection.onCampus) return null;
@@ -371,13 +634,221 @@ function CampusNavigatorApp() {
   const prevOnCampusRef = useRef<boolean | null>(null);
   const lastSpokenHeadlineRef = useRef<string | null>(null);
   const [geofenceEvent, setGeofenceEvent] = useState<'none' | 'entered' | 'left'>('none');
+  const geofenceSamplesRef = useRef({ inside: false, enterCount: 0, exitCount: 0, lastTimestamp: 0 });
+  const arrivalSamplesRef = useRef({ targetId: '', count: 0, lastTimestamp: 0 });
+
+  // Shared live clock and periodically refreshed administrator event settings.
+  useEffect(() => {
+    const tick = () => setClockNow(Date.now());
+    tick();
+    const clockTimer = window.setInterval(tick, 1000);
+    let cancelled = false;
+
+    const refreshSettings = async () => {
+      try {
+        const response = await fetch('/api/config', { cache: 'no-store' });
+        if (!response.ok) return;
+        const config = await response.json();
+        if (cancelled) return;
+        setZephyrSettings({
+          eventDate: typeof config.zephyrEventDate === 'string' ? config.zephyrEventDate : null,
+          groupBExplorationEndConfirmed: config.groupBExplorationEndConfirmed === true,
+          groupBMimeEndMinutes: typeof config.groupBMimeEndMinutes === 'number' ? config.groupBMimeEndMinutes : null,
+          groupCMimeAndDispersalResolution:
+            config.groupCMimeAndDispersalResolution === 'mime-then-dispersal' ||
+            config.groupCMimeAndDispersalResolution === 'dispersal-only'
+              ? config.groupCMimeAndDispersalResolution
+              : null,
+          groupCMimeEndMinutes: typeof config.groupCMimeEndMinutes === 'number' ? config.groupCMimeEndMinutes : null,
+          arrivalRadiusMeters: typeof config.arrivalRadiusMeters === 'number' && config.arrivalRadiusMeters > 0 ? config.arrivalRadiusMeters : null,
+          groupBRegistrationLocalX: typeof config.groupBRegistrationLocalX === 'number' ? config.groupBRegistrationLocalX : null,
+          groupBRegistrationLocalZ: typeof config.groupBRegistrationLocalZ === 'number' ? config.groupBRegistrationLocalZ : null,
+        });
+        if (typeof config.groupBRegistrationLocalX === 'number' && typeof config.groupBRegistrationLocalZ === 'number') {
+          const redRegistration = CAMPUS_PLACES.find((place) => place.id === 'spot-simulation-pathway');
+          if (redRegistration) {
+            redRegistration.local = { x: config.groupBRegistrationLocalX, z: config.groupBRegistrationLocalZ };
+            redRegistration.latLng = localToLatLng(redRegistration.local);
+          }
+        }
+
+      } catch {
+        // Keep the last valid configuration during a short connectivity interruption.
+      }
+    };
+
+    void refreshSettings();
+    const settingsTimer = window.setInterval(() => void refreshSettings(), 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(clockTimer);
+      window.clearInterval(settingsTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    setRegistrationComplete(false);
+    setCompletedPlaceIds([]);
+    setArrivalHoldTargetId(null);
+    arrivalSamplesRef.current = { targetId: '', count: 0, lastTimestamp: 0 };
+  }, [activeGroupId]);
+
+  // GPS boundary hysteresis: enter only after two fresh, reasonably accurate fixes
+  // truly inside the campus polygon; leave only after three fixes well outside it.
+  useEffect(() => {
+    if (activePage !== 'user' || !gpsPosition || !gpsProjection) return;
+    const tracker = geofenceSamplesRef.current;
+    if (gpsPosition.timestamp <= tracker.lastTimestamp) return;
+    tracker.lastTimestamp = gpsPosition.timestamp;
+    const ageMs = Date.now() - gpsPosition.timestamp;
+    if (ageMs < 0 || ageMs > 8_000 || gpsPosition.accuracy > 30) return;
+
+    const exactInside = gpsProjection.distanceToCampusMeters === 0;
+    const reliableOutside = gpsProjection.distanceToCampusMeters >
+      Math.max(15, gpsPosition.accuracy * 1.5);
+
+    if (exactInside) {
+      tracker.enterCount += 1;
+      tracker.exitCount = 0;
+      if (!tracker.inside && tracker.enterCount >= 2) {
+        tracker.inside = true;
+        setGeofenceInside(true);
+      }
+    } else if (reliableOutside) {
+      tracker.exitCount += 1;
+      tracker.enterCount = 0;
+      if (tracker.inside && tracker.exitCount >= 3) {
+        tracker.inside = false;
+        setGeofenceInside(false);
+      }
+    } else {
+      tracker.enterCount = 0;
+      tracker.exitCount = 0;
+    }
+  }, [activePage, gpsPosition, gpsProjection]);
+
+  const kolkataDate = useMemo(() => getDateInKolkata(new Date(clockNow)), [clockNow]);
+  const nowMinutes = useMemo(() => getMinutesInKolkata(new Date(clockNow)), [clockNow]);
+  const eventDateConfigured = Boolean(zephyrSettings.eventDate);
+  const eventDateIsToday = Boolean(zephyrSettings.eventDate && zephyrSettings.eventDate === kolkataDate);
+  const kolkataClockLabel = useMemo(() => new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true,
+  }).format(new Date(clockNow)), [clockNow]);
+  const scheduleDecision = useMemo(() => resolveZephyrNavigation({
+    groupId: activeGroupId,
+    nowMinutes,
+    eventDateConfigured,
+    eventDateIsToday,
+    onCampus: geofenceInside,
+    registrationComplete,
+    arrivedAtTargetId: arrivalHoldTargetId,
+    completedPlaceIds,
+    groupBExplorationEndConfirmed: zephyrSettings.groupBExplorationEndConfirmed,
+    groupBMimeEndMinutes: zephyrSettings.groupBMimeEndMinutes,
+    groupCMimeAndDispersal: zephyrSettings.groupCMimeAndDispersalResolution,
+    groupCMimeEndMinutes: zephyrSettings.groupCMimeEndMinutes,
+  }), [
+    activeGroupId, nowMinutes, eventDateConfigured, eventDateIsToday, geofenceInside, registrationComplete,
+    arrivalHoldTargetId, completedPlaceIds,
+    zephyrSettings.groupBExplorationEndConfirmed, zephyrSettings.groupBMimeEndMinutes,
+    zephyrSettings.groupCMimeAndDispersalResolution, zephyrSettings.groupCMimeEndMinutes,
+  ]);
+
+  // Arrival is a separate condition from the timetable. Only three consecutive,
+  // fresh fixes with device-reported accuracy <= 3m can confirm destination arrival.
+  useEffect(() => {
+    const targetId = scheduleDecision.targetPlaceId;
+    if (!targetId || !gpsPosition || !gpsProjection || !geofenceInside) {
+      arrivalSamplesRef.current = { targetId: targetId || '', count: 0, lastTimestamp: 0 };
+      return;
+    }
+    const tracker = arrivalSamplesRef.current;
+    if (tracker.targetId !== targetId) {
+      tracker.targetId = targetId;
+      tracker.count = 0;
+      tracker.lastTimestamp = 0;
+    }
+    if (gpsPosition.timestamp <= tracker.lastTimestamp) return;
+    tracker.lastTimestamp = gpsPosition.timestamp;
+    const ageMs = Date.now() - gpsPosition.timestamp;
+    if (
+      gpsPosition.source !== 'gps' ||
+      ageMs < 0 ||
+      ageMs > DEFAULT_ARRIVAL_REQUIREMENTS.maximumReadingAgeMs ||
+      gpsPosition.accuracy > DEFAULT_ARRIVAL_REQUIREMENTS.maximumReportedAccuracyMeters
+    ) {
+      tracker.count = 0;
+      return;
+    }
+
+    const resolved = resolveTargetEntrances(targetId);
+    const entrances = resolved.entranceNodeIds
+      .map((nodeId) => WALK_NODES[nodeId]?.local)
+      .filter((point): point is { x: number; z: number } => Boolean(point));
+    const candidates = entrances.length > 0
+      ? entrances
+      : resolved.markerLocal
+        ? [resolved.markerLocal]
+        : CAMPUS_PLACES.find((place) => place.id === targetId)
+          ? [CAMPUS_PLACES.find((place) => place.id === targetId)!.local]
+          : [];
+    if (candidates.length === 0) {
+      tracker.count = 0;
+      return;
+    }
+    const arrivalProjection = projectGpsToCampusWorld(
+      gpsPosition.rawLat ?? gpsPosition.lat,
+      gpsPosition.rawLng ?? gpsPosition.lng,
+      gpsPosition.accuracy,
+    );
+    const arrivalPoint = arrivalProjection.local;
+    const arrivalCandidates = targetId === 'spot-simulation-pathway' && resolved.markerLocal
+      ? [resolved.markerLocal]
+      : candidates;
+    const nearestDistance = Math.min(...arrivalCandidates.map((point) =>
+      Math.hypot(arrivalPoint.x - point.x, arrivalPoint.z - point.z),
+    ));
+    if (
+      zephyrSettings.arrivalRadiusMeters !== null &&
+      nearestDistance <= zephyrSettings.arrivalRadiusMeters
+    ) {
+      tracker.count += 1;
+    } else {
+      tracker.count = 0;
+    }
+
+    if (tracker.count < DEFAULT_ARRIVAL_REQUIREMENTS.consecutiveReadings) return;
+    tracker.count = 0;
+    if (scheduleDecision.phase === 'registration') {
+      setRegistrationComplete(true);
+    } else if (scheduleDecision.phase === 'exploration') {
+      setCompletedPlaceIds((previous) =>
+        previous.includes(targetId) ? previous : [...previous, targetId],
+      );
+    } else if (scheduleDecision.holdAfterArrival) {
+      setArrivalHoldTargetId(targetId);
+    }
+  }, [scheduleDecision, gpsPosition, gpsProjection, geofenceInside, zephyrSettings.arrivalRadiusMeters]);
+
+  useEffect(() => {
+    if (!geofenceInside) {
+      setRegistrationComplete(false);
+      setArrivalHoldTargetId(null);
+      arrivalSamplesRef.current = { targetId: '', count: 0, lastTimestamp: 0 };
+    }
+  }, [geofenceInside]);
 
   // User View Only: send live anonymous GPS heartbeat when on campus
   useEffect(() => {
-    if (activePage !== 'user' || !gpsPosition || !gpsProjection?.onCampus) return;
+    if (activePage !== 'user' || !gpsPosition || !geofenceInside || gpsPosition.source !== 'gps' || gpsPosition.accuracy > 30 || Date.now() - gpsPosition.timestamp > 8_000) return;
     let cancelled = false;
     const sendPing = () => {
-      if (cancelled) return;
+      if (
+        cancelled ||
+        gpsPosition.source !== 'gps' ||
+        gpsPosition.accuracy > 30 ||
+        Date.now() - gpsPosition.timestamp > 8_000
+      ) return;
       void fetch('/api/telemetry/ping', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -386,6 +857,8 @@ function CampusNavigatorApp() {
           lat: gpsPosition.lat,
           lng: gpsPosition.lng,
           accuracy: gpsPosition.accuracy,
+          groupId: activeGroupId,
+          locationTimestamp: gpsPosition.timestamp,
         }),
       }).catch(() => {});
     };
@@ -395,38 +868,60 @@ function CampusNavigatorApp() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [activePage, gpsPosition, gpsProjection, telemetrySessionId]);
+  }, [activePage, gpsPosition, geofenceInside, activeGroupId, telemetrySessionId]);
 
-  // Admin View Only: poll proportional walkway crowd density
+  // Admin-only session check. No traffic data is requested until the cookie is verified.
   useEffect(() => {
-    if (activePage !== 'admin') return;
+    if (activePage !== 'admin') {
+      setAdminTraffic(null);
+      return;
+    }
+    let cancelled = false;
+    void fetch('/api/admin/session', { cache: 'no-store' })
+      .then(async (response) => ({ response, data: await response.json().catch(() => ({})) }))
+      .then(({ response, data }) => {
+        if (cancelled) return;
+        setAdminAuthConfigured(data.configured === true);
+        setAdminAuthorized(response.ok && data.authenticated === true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAdminAuthConfigured(false);
+          setAdminAuthorized(false);
+        }
+      });
+    return () => { cancelled = true; };
+  }, [activePage]);
+
+  // Admin traffic poll is protected and group-filtered at the server.
+  useEffect(() => {
+    if (activePage !== 'admin' || adminAuthorized !== true) return;
     let cancelled = false;
     const fetchAdminData = async () => {
       try {
-        const trafficResp = await fetch('/api/admin/traffic', { cache: 'no-store' });
+        const trafficResp = await fetch(`/api/admin/traffic?group=${adminGroupFilter}`, { cache: 'no-store' });
         if (cancelled) return;
+        if (trafficResp.status === 401) {
+          setAdminAuthorized(false);
+          return;
+        }
         if (trafficResp.ok) {
           const data = (await trafficResp.json()) as CampusTrafficSnapshot;
           if (!cancelled) setAdminTraffic(data);
         }
       } catch {
-        // ignore
+        // The previous aggregate snapshot remains visible during a brief connection loss.
       }
     };
     void fetchAdminData();
-    const timer = window.setInterval(() => {
-      void fetchAdminData();
-    }, 3000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [activePage]);
+    const timer = window.setInterval(() => { void fetchAdminData(); }, 3000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [activePage, adminAuthorized, adminGroupFilter]);
 
   useEffect(() => {
-    if (activePage !== 'user' || !gpsProjection) return;
+    if (activePage !== 'user') return;
     const prev = prevOnCampusRef.current;
-    const curr = gpsProjection.onCampus;
+    const curr = geofenceInside;
     let headlineToSpeak: string | null = null;
     if (prev === null) {
       setGeofenceEvent(curr ? 'entered' : 'none');
@@ -437,6 +932,12 @@ function CampusNavigatorApp() {
     } else if (prev && !curr) {
       setGeofenceEvent('left');
       headlineToSpeak = 'You have left the school.';
+      void fetch('/api/telemetry/leave', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: telemetrySessionId }),
+        keepalive: true,
+      }).catch(() => {});
     }
     prevOnCampusRef.current = curr;
 
@@ -444,9 +945,14 @@ function CampusNavigatorApp() {
       lastSpokenHeadlineRef.current = headlineToSpeak;
       speakText(headlineToSpeak);
     }
-  }, [activePage, gpsProjection]);
+  }, [activePage, geofenceInside, telemetrySessionId]);
 
-  const selectedPlaceId = manualSelectedPlaceId;
+  const heldAtScheduledDestination = Boolean(
+    scheduleDecision.holdAfterArrival && arrivalHoldTargetId === scheduleDecision.targetPlaceId,
+  );
+  const selectedPlaceId = scheduleDecision.targetPlaceId
+    ? (heldAtScheduledDestination ? null : scheduleDecision.targetPlaceId)
+    : manualSelectedPlaceId;
 
   const selectedPlace: CampusPlace | null = useMemo(() => {
     if (!selectedPlaceId) return null;
@@ -460,18 +966,39 @@ function CampusNavigatorApp() {
     if (gpsProjection?.onCampus) {
       return 'Current Position · Inside Campus';
     }
-    return 'Current Position · Wet Garden East';
+    return 'Current Position · Waiting for a real GPS fix';
   }, [gpsProjection, userCampusContext]);
 
   const activeRoute = useMemo(() => {
     if (!selectedPlaceId) return null;
-    const origin = gpsPosition ? { lat: gpsPosition.lat, lng: gpsPosition.lng } : null;
+    const origin = gpsPosition
+      ? geofenceInside && gpsProjection
+        ? localToLatLng(gpsProjection.local)
+        : { lat: gpsPosition.lat, lng: gpsPosition.lng }
+      : null;
     return findShortestCampusPath(origin, selectedPlaceId);
-  }, [selectedPlaceId, gpsPosition]);
+  }, [
+    selectedPlaceId,
+    gpsPosition,
+    gpsProjection,
+    geofenceInside,
+    zephyrSettings.groupBRegistrationLocalX,
+    zephyrSettings.groupBRegistrationLocalZ,
+  ]);
 
   const activeRoutes: ComputedCampusRoute[] = useMemo(() => {
     return activeRoute ? [activeRoute] : [];
   }, [activeRoute]);
+
+  const adminTrafficZones: TrafficZoneSpec[] = useMemo(() => {
+    return (adminTraffic?.zones ?? []).flatMap((zone) => {
+      const zoneGeometry = CAMPUS_ZONES.find((item) => item.id === zone.zoneId);
+      const buildingGeometry = CAMPUS_BUILDINGS.find((item) => 'building-' + item.id === zone.zoneId);
+      const points = zoneGeometry?.polygonLocal ?? buildingGeometry?.polygonsLocal[0];
+      return points && points.length >= 3 ? [{ id: zone.zoneId, points, level: zone.trafficLevel }] : [];
+    });
+  }, [adminTraffic]);
+  const selectedTrafficZone = adminTraffic?.zones.find((zone) => zone.zoneId === adminSelectedZoneId) ?? null;
 
   const selectedPlaceIds = useMemo(
     () => (selectedPlaceId ? [selectedPlaceId] : []),
@@ -876,7 +1403,7 @@ function CampusNavigatorApp() {
 
   const gpsBoundaryDisplay = useMemo(() => {
     if (gpsPosition && gpsProjection) {
-      if (gpsProjection.onCampus) {
+      if (geofenceInside) {
         const headline = userCampusContext
           ? `You are here · ${userCampusContext.headline}`
           : 'You are here · Inside campus';
@@ -918,15 +1445,15 @@ function CampusNavigatorApp() {
       headline: 'Acquiring GPS',
       detail: errorMessage || 'Locating',
     };
-  }, [gpsStatus, gpsPosition, gpsProjection, userCampusContext, geofenceEvent, errorMessage]);
+  }, [gpsStatus, gpsPosition, gpsProjection, userCampusContext, geofenceEvent, geofenceInside, errorMessage]);
 
   const isNight = theme === 'night';
   const isAdmin = activePage === 'admin';
   const originUrl = typeof window !== 'undefined' ? window.location.origin : '';
-  const campusMapGreenUrl = `${originUrl}/campus-map`;
-  const campusMapRedUrl = `${originUrl}/campus-map-red`;
-  const campusMapBlueUrl = `${originUrl}/campus-map-blue`;
-  const adminTrafficFullUrl = `${originUrl}/admin`;
+  const campusMapGreenUrl = `${originUrl}/group-a`;
+  const campusMapRedUrl = `${originUrl}/group-b`;
+  const campusMapBlueUrl = `${originUrl}/group-c`;
+  const adminTrafficFullUrl = `${originUrl}/admin-traffic`;
 
   return (
     <main
@@ -946,7 +1473,8 @@ function CampusNavigatorApp() {
         viewAngle={viewAngle}
         activeRoute={isAdmin ? null : activeRoute}
         activeRoutes={isAdmin ? [] : activeRoutes}
-        trafficSegments={isAdmin ? adminTraffic?.segments ?? [] : []}
+        trafficSegments={[]}
+        trafficZones={isAdmin ? adminTrafficZones : []}
         selectedPlaceId={isAdmin ? null : selectedPlaceId}
         selectedPlaceIds={isAdmin ? [] : selectedPlaceIds}
         introActive={!isAdmin && introPhase === 'visible'}
@@ -954,6 +1482,31 @@ function CampusNavigatorApp() {
         onSceneReady={() => setSceneReady(true)}
         onSelectPlace={isAdmin ? () => {} : handleSelectPlace}
       />
+
+      {isAdmin && adminAuthorized !== true && (
+        <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-sm">
+          <section className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl dark:border-indigo-400/40 dark:bg-[#151640] dark:text-white">
+            <div className="flex items-center gap-2">
+              <Lock className="h-5 w-5 text-indigo-600 dark:text-cyan-300" />
+              <h2 className="text-base font-bold">Administrator sign-in</h2>
+            </div>
+            {adminAuthConfigured === null ? (
+              <p className="mt-3 text-sm text-slate-600 dark:text-indigo-200">Checking administrator access…</p>
+            ) : adminAuthConfigured === false ? (
+              <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                Administrator access is not configured on this deployment. Set both <code>ADMIN_DASHBOARD_PASSWORD</code> and <code>ADMIN_SESSION_SECRET</code> in the hosting environment before using the dashboard.
+              </div>
+            ) : (
+              <form onSubmit={handleAdminLogin} className="mt-3 space-y-3">
+                <label className="block text-xs font-semibold" htmlFor="admin-dashboard-password">Dashboard password</label>
+                <input id="admin-dashboard-password" type="password" autoComplete="current-password" value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 dark:border-indigo-400/40 dark:bg-[#0e1233] dark:text-white" required />
+                {adminLoginError && <p role="alert" className="text-xs text-rose-600 dark:text-rose-300">{adminLoginError}</p>}
+                <button type="submit" className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-sm font-bold text-white hover:bg-indigo-500">Sign in to traffic dashboard</button>
+              </form>
+            )}
+          </section>
+        </div>
+      )}
 
       {/* Slim Horizontal Top Bar */}
       <header className="pointer-events-none fixed top-2.5 right-2.5 left-2.5 z-20 flex flex-col gap-1.5 sm:top-3 sm:right-4 sm:left-4">
@@ -971,6 +1524,16 @@ function CampusNavigatorApp() {
                 Zephyr 2026
               </button>
             </h1>
+
+            {!isAdmin && (
+              <div
+                data-testid="active-group-badge"
+                className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-extrabold"
+                style={{ backgroundColor: `${activeGroup.lightColour}33`, color: activeGroup.colour, border: `1px solid ${activeGroup.colour}66` }}
+              >
+                {activeGroup.label}
+              </div>
+            )}
 
             {!isAdmin && (
               <div
@@ -1002,7 +1565,7 @@ function CampusNavigatorApp() {
                 className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white dark:bg-indigo-900"
               >
                 <ShieldCheck className="h-3 w-3 text-sky-400" />
-                <span>Admin Crowd Monitor</span>
+                <span>Admin Traffic Monitoring</span>
               </div>
             )}
           </div>
@@ -1374,6 +1937,18 @@ function CampusNavigatorApp() {
           >
             <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
               <span className="font-bold text-slate-900 dark:text-white">Crowd Areas</span>
+            <div className="flex items-center gap-1" role="group" aria-label="Filter traffic by parent group">
+              {([
+                { value: 'all', label: 'All' },
+                { value: 'A', label: 'A' },
+                { value: 'B', label: 'B' },
+                { value: 'C', label: 'C' },
+              ] as const).map((option) => (
+                <button key={option.value} type="button" aria-pressed={adminGroupFilter === option.value} onClick={() => setAdminGroupFilter(option.value)} className={`rounded-md border px-2 py-1 text-[10px] font-bold ${adminGroupFilter === option.value ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-700 dark:border-indigo-400/40 dark:bg-[#11153d] dark:text-indigo-100'}`}>
+                  {option.label}
+                </button>
+              ))}
+            </div>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                 <span className="h-2.5 w-4 rounded-full bg-sky-600" />
                 Blue (Clear)
@@ -1383,12 +1958,8 @@ function CampusNavigatorApp() {
                 Yellow (Moderate)
               </span>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                <span className="h-2.5 w-4 rounded-full bg-amber-800" />
-                Brown (Dense)
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                 <span className="h-2.5 w-4 rounded-full bg-red-600" />
-                Red (Heavy)
+                Red (High / congested)
               </span>
             </div>
 
@@ -1397,12 +1968,205 @@ function CampusNavigatorApp() {
                 data-testid="admin-active-visitors"
                 className="rounded-md bg-slate-100 px-2.5 py-0.5 font-bold text-slate-900 dark:bg-indigo-950/80 dark:text-cyan-200"
               >
-                People Tracked: {adminTraffic?.totalActiveVisitors ?? 0}
+                Active devices: {adminTraffic?.totalActiveVisitors ?? 0}
               </span>
+              <span className="text-[10px] text-slate-500 dark:text-indigo-200">A {adminTraffic?.groupCounts?.A ?? 0} · B {adminTraffic?.groupCounts?.B ?? 0} · C {adminTraffic?.groupCounts?.C ?? 0}</span>
+              <span className={`text-[10px] font-semibold ${adminTraffic?.storageMode === 'shared-database' ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                {adminTraffic?.storageMode === 'shared-database' ? 'Shared traffic database active' : 'Single-server memory · configure shared database for multi-instance hosting'}
+              </span>
+              {adminAuthorized && <button type="button" onClick={() => void handleAdminLogout()} className="rounded-md border border-slate-300 px-2 py-1 font-semibold hover:bg-slate-100 dark:border-indigo-400/40 dark:hover:bg-indigo-950">Sign out</button>}
             </div>
+            <div className="grid w-full grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
+              {(adminTraffic?.zones ?? []).map((zone) => (
+                <button key={zone.zoneId} type="button" onClick={() => setAdminSelectedZoneId(zone.zoneId)} aria-pressed={adminSelectedZoneId === zone.zoneId} className={`min-w-0 rounded-lg border px-2 py-1.5 text-left ${adminSelectedZoneId === zone.zoneId ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/80' : 'border-slate-200 bg-slate-50 dark:border-indigo-500/30 dark:bg-[#101438]'}`}>
+                  <span className="block truncate text-[10px] font-bold text-slate-800 dark:text-indigo-100">{zone.zoneName}</span>
+                  <span className="mt-0.5 block text-[11px] font-extrabold text-slate-900 dark:text-white">{zone.visitorCount} active devices</span>
+                  <span className={`mt-0.5 block text-[9px] font-bold uppercase ${zone.trafficLevel === 'red' ? 'text-red-600' : zone.trafficLevel === 'yellow' ? 'text-yellow-700' : 'text-blue-600'}`}>{zone.trafficLevel} · relative density</span>
+                </button>
+              ))}
+            </div>
+            {selectedTrafficZone && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50/80 px-2.5 py-2 text-[11px] dark:border-indigo-400/30 dark:bg-indigo-950/50">
+                <span className="font-bold text-slate-900 dark:text-white">{selectedTrafficZone.zoneName}</span>
+                <span>{selectedTrafficZone.visitorCount} active devices · {selectedTrafficZone.trafficLevel.toUpperCase()} traffic</span>
+                <span className="text-slate-600 dark:text-indigo-200">
+                  Capacity: {selectedTrafficZone.configuredCapacity ?? 'not configured'} · Occupancy: {selectedTrafficZone.occupancyPercentage === null ? 'not configured' : `${selectedTrafficZone.occupancyPercentage.toFixed(1)}%`}
+                </span>
+                <span className="text-slate-600 dark:text-indigo-200">Last updated: {new Date(selectedTrafficZone.updatedAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })} IST · relative device-density estimate.</span>
+              </div>
+            )}
           </div>
         )}
       </header>
+
+      {isAdmin && adminAuthorized === true && (
+        <details className="pointer-events-auto fixed bottom-3 left-3 z-30 w-[min(760px,calc(100vw-1.5rem))] overflow-hidden rounded-xl border border-slate-200 bg-white/95 text-slate-900 shadow-2xl backdrop-blur-sm dark:border-indigo-400/40 dark:bg-[#111438]/95 dark:text-slate-50">
+          <summary className="cursor-pointer px-3 py-2.5 text-xs font-extrabold text-slate-900 dark:text-white">
+            Administrator settings · event timetable, GPS arrival and zone capacity
+          </summary>
+          <div className="max-h-[58vh] space-y-4 overflow-y-auto border-t border-slate-200 p-3 dark:border-indigo-500/30">
+            <form onSubmit={handleSaveAdminSettings} className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[11px] font-extrabold uppercase tracking-wide text-slate-700 dark:text-indigo-100">Official event settings · Asia/Kolkata</h2>
+                <span className={adminSettingsStorageAvailable ? 'text-[10px] font-semibold text-emerald-700 dark:text-emerald-300' : 'text-[10px] font-semibold text-amber-700 dark:text-amber-300'}>
+                  {adminSettingsStorageAvailable ? 'Shared settings database available' : 'Database required for saving settings'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                <label className="block text-[10px] font-semibold">
+                  Event date
+                  <input type="date" value={adminSettingsDraft.eventDate} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, eventDate: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                </label>
+                <label className="flex items-center gap-2 rounded-md border border-slate-200 px-2 py-2 text-[10px] font-semibold dark:border-indigo-400/30">
+                  <input type="checkbox" checked={adminSettingsDraft.groupBExplorationEndConfirmed} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupBExplorationEndConfirmed: event.target.checked }))} />
+                  Confirm Group B exploration ends at 12:00 PM
+                </label>
+                <label className="block text-[10px] font-semibold">
+                  Group B Mime Show end (12:10–12:25 PM)
+                  <input type="time" min="12:10" max="12:25" value={adminSettingsDraft.groupBMimeEndTime} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupBMimeEndTime: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                </label>
+                <label className="block text-[10px] font-semibold">
+                  Group C 3:50 PM conflict resolution
+                  <select value={adminSettingsDraft.groupCMimeAndDispersalResolution} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupCMimeAndDispersalResolution: event.target.value as '' | 'mime-then-dispersal' | 'dispersal-only' }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white">
+                    <option value="">Not confirmed</option>
+                    <option value="mime-then-dispersal">Mime Show first, then dispersal</option>
+                    <option value="dispersal-only">Dispersal only</option>
+                  </select>
+                </label>
+                <label className="block text-[10px] font-semibold">
+                  Group C Mime Show end (3:50–3:55 PM)
+                  <input type="time" min="15:50" max="15:55" value={adminSettingsDraft.groupCMimeEndTime} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupCMimeEndTime: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                </label>
+                <label className="block text-[10px] font-semibold">
+                  GPS destination arrival radius (metres)
+                  <input type="number" min="1" max="100" step="0.5" value={adminSettingsDraft.arrivalRadiusMeters} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, arrivalRadiusMeters: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" placeholder="Not configured" />
+                </label>
+                <label className="block text-[10px] font-semibold">
+                  Group B registration marker · map X (metres)
+                  <input type="number" step="0.1" value={adminSettingsDraft.groupBRegistrationLocalX} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupBRegistrationLocalX: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                </label>
+                <label className="block text-[10px] font-semibold">
+                  Group B registration marker · map Z (metres)
+                  <input type="number" step="0.1" value={adminSettingsDraft.groupBRegistrationLocalZ} onChange={(event) => setAdminSettingsDraft((previous) => ({ ...previous, groupBRegistrationLocalZ: event.target.value }))} className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                </label>
+              </div>
+              <p className="text-[10px] text-slate-500 dark:text-indigo-200">The Group B marker is constrained to the existing walkway edges connected to the Simulation-pathway point; it cannot be moved into the Simulation area or onto another campus surface.</p>
+              <p className="text-[10px] leading-relaxed text-slate-500 dark:text-indigo-200">
+                Group B exploration remains blocked until noon is confirmed. Group B and Group C dispersal remain blocked until any required Mime Show end time is configured. Arrival requires a fresh GPS fix with reported accuracy of 3 m or better plus the configured radius.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="submit" disabled={!adminSettingsStorageAvailable} className="rounded-md bg-indigo-600 px-3 py-1.5 text-[10px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">Save event settings</button>
+                {adminSettingsMessage && <span role="status" className="text-[10px] text-slate-600 dark:text-indigo-200">{adminSettingsMessage}</span>}
+              </div>
+              {!adminSettingsStorageAvailable && (
+                <p className="text-[10px] text-amber-700 dark:text-amber-300">Apply the supplied Supabase migrations and configure SUPABASE_URL plus SUPABASE_SERVICE_ROLE_KEY to enable these controls.</p>
+              )}
+            </form>
+
+            <form onSubmit={handleSaveZoneSettings} className="space-y-2 border-t border-slate-200 pt-3 dark:border-indigo-500/30">
+              <div>
+                <h3 className="text-[11px] font-extrabold uppercase tracking-wide text-slate-700 dark:text-indigo-100">Mapped zone capacity and traffic thresholds</h3>
+                <p className="mt-1 text-[10px] text-slate-500 dark:text-indigo-200">Only polygons already present in the campus map are listed. Blank capacity keeps the area on relative device-density estimation.</p>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {(adminTraffic?.zones ?? []).map((zone) => {
+                  const setting = adminZoneSettingsDraft[zone.zoneId] ?? {
+                    capacity: zone.configuredCapacity === null ? '' : String(zone.configuredCapacity),
+                    moderateThresholdPercent: String(zone.moderateThresholdPercent ?? 60),
+                    highThresholdPercent: String(zone.highThresholdPercent ?? 85),
+                  };
+                  return (
+                    <div key={zone.zoneId} className="rounded-lg border border-slate-200 p-2 dark:border-indigo-500/30">
+                      <p className="mb-1 truncate text-[10px] font-bold">{zone.zoneName}</p>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <label className="text-[9px] font-semibold">
+                          Capacity
+                          <input type="number" min="1" max="100000" step="1" value={setting.capacity} onChange={(event) => setAdminZoneSettingsDraft((previous) => ({ ...previous, [zone.zoneId]: { ...setting, capacity: event.target.value } }))} className="mt-1 w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[10px] text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" placeholder="—" />
+                        </label>
+                        <label className="text-[9px] font-semibold">
+                          Moderate %
+                          <input type="number" min="1" max="98" step="1" value={setting.moderateThresholdPercent} onChange={(event) => setAdminZoneSettingsDraft((previous) => ({ ...previous, [zone.zoneId]: { ...setting, moderateThresholdPercent: event.target.value } }))} className="mt-1 w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[10px] text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                        </label>
+                        <label className="text-[9px] font-semibold">
+                          High %
+                          <input type="number" min="2" max="100" step="1" value={setting.highThresholdPercent} onChange={(event) => setAdminZoneSettingsDraft((previous) => ({ ...previous, [zone.zoneId]: { ...setting, highThresholdPercent: event.target.value } }))} className="mt-1 w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[10px] text-slate-900 dark:border-indigo-400/40 dark:bg-[#0b1031] dark:text-white" />
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="submit" disabled={!adminSettingsStorageAvailable || !Object.keys(adminZoneSettingsDraft).length} className="rounded-md bg-indigo-600 px-3 py-1.5 text-[10px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">Save zone capacities</button>
+                {adminZoneSettingsMessage && <span role="status" className="text-[10px] text-slate-600 dark:text-indigo-200">{adminZoneSettingsMessage}</span>}
+              </div>
+            </form>
+          </div>
+        </details>
+      )}
+
+      {!isAdmin && (
+        <section
+          aria-label="Live group navigation status"
+          className="pointer-events-auto fixed right-3 top-[6.4rem] z-20 w-[min(340px,calc(100vw-1.5rem))] rounded-xl border border-slate-200 bg-white/95 p-3 text-slate-900 shadow-xl backdrop-blur-sm sm:right-4 dark:border-indigo-400/45 dark:bg-[#14153f]/95 dark:text-slate-50"
+          data-testid="group-navigation-status"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wide" style={{ color: activeGroup.colour }}>{activeGroup.label} · Campus navigation</span>
+            <span className="font-mono text-[11px] font-bold text-slate-700 dark:text-indigo-100">IST {kolkataClockLabel}</span>
+          </div>
+          <h2 className="mt-1 text-sm font-extrabold text-slate-900 dark:text-white">
+            {heldAtScheduledDestination
+              ? `Arrived at ${scheduleDecision.destinationName ?? 'scheduled destination'}`
+              : scheduleDecision.headline}
+          </h2>
+          <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-indigo-100/85">{scheduleDecision.detail}</p>
+          {scheduleDecision.destinationName && scheduleDecision.targetPlaceId && (
+            <div className="mt-2 rounded-lg px-2.5 py-2 text-[11px] font-bold" style={{ backgroundColor: `${activeGroup.lightColour}33`, color: activeGroup.colour }}>
+              {heldAtScheduledDestination ? 'At destination' : 'Next destination'}: {scheduleDecision.destinationName}
+            </div>
+          )}
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-200 pt-2 text-[10px] dark:border-indigo-500/30">
+            <span className="font-semibold text-slate-700 dark:text-indigo-100">
+              {gpsPosition && clockNow - gpsPosition.timestamp <= 8_000
+                ? `GPS ±${Math.round(gpsPosition.accuracy)} m`
+                : gpsPosition
+                  ? 'GPS fix is stale · waiting for update'
+                  : gpsStatus === 'denied'
+                    ? 'Location permission denied'
+                    : 'Waiting for device GPS'}
+            </span>
+            <span className={gpsPosition && gpsPosition.source === 'gps' && gpsPosition.accuracy <= 3 ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'font-semibold text-amber-700 dark:text-amber-300'}>
+              {gpsPosition && gpsPosition.source === 'gps' && gpsPosition.accuracy <= 3
+                ? 'Arrival-quality fix'
+                : 'Arrival requires GPS accuracy ≤3 m'}
+            </span>
+          </div>
+          {zephyrSettings.arrivalRadiusMeters === null && (
+            <p className="mt-1 rounded-md bg-amber-50 px-2 py-1.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
+              Automatic arrival is paused until the administrator configures a destination radius in metres.
+            </p>
+          )}
+          {scheduleDecision.scheduleBlocked && (
+            <p className="mt-1 rounded-md bg-amber-50 px-2 py-1.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">Administrator confirmation is required before the next automatic transition.</p>
+          )}
+          {!locationTrackingEnabled && (
+            <p className="mt-2 text-[10px] leading-relaxed text-slate-600 dark:text-indigo-100/80">
+              Your device GPS is used only while you enable and use this parent navigation page. A recent anonymous device position is used to calculate aggregate campus traffic; the administrator map never shows individual locations or names.
+            </p>
+          )}
+          {(!locationTrackingEnabled || !gpsPosition || gpsStatus === 'denied' || gpsStatus === 'error') && (
+            <button type="button" onClick={handleEnablePreciseLocation} className="mt-2 rounded-lg border border-slate-300 px-2.5 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-50 dark:border-indigo-400/40 dark:text-indigo-100 dark:hover:bg-indigo-950">
+              {locationTrackingEnabled ? 'Retry precise location' : 'Enable GPS navigation'}
+            </button>
+          )}
+          {locationTrackingEnabled && (
+            <button type="button" onClick={handleStopLocationSharing} className="mt-2 ml-2 rounded-lg border border-slate-300 px-2.5 py-1 text-[10px] font-semibold text-slate-600 hover:bg-slate-50 dark:border-indigo-400/40 dark:text-indigo-200 dark:hover:bg-indigo-950">
+              Stop location sharing
+            </button>
+          )}
+        </section>
+      )}
 
       {/* Website Links Panel (Green, Red, Blue, Admin) */}
       {openCampusPrompt && (
@@ -1486,7 +2250,7 @@ function CampusNavigatorApp() {
                       <span>{copiedLinkKey === 'user' ? 'Copied' : 'Copy'}</span>
                     </button>
                     <a
-                      href="/campus-map"
+                      href="/group-a"
                       onClick={(e) => {
                         e.preventDefault();
                         navigateToPage('user', 'green');
@@ -1520,7 +2284,7 @@ function CampusNavigatorApp() {
                       <span>{copiedLinkKey === 'red' ? 'Copied' : 'Copy'}</span>
                     </button>
                     <a
-                      href="/campus-map-red"
+                      href="/group-b"
                       onClick={(e) => {
                         e.preventDefault();
                         navigateToPage('user', 'red');
@@ -1554,7 +2318,7 @@ function CampusNavigatorApp() {
                       <span>{copiedLinkKey === 'blue' ? 'Copied' : 'Copy'}</span>
                     </button>
                     <a
-                      href="/campus-map-blue"
+                      href="/group-c"
                       onClick={(e) => {
                         e.preventDefault();
                         navigateToPage('user', 'blue');
@@ -1588,7 +2352,7 @@ function CampusNavigatorApp() {
                       <span>{copiedLinkKey === 'admin' ? 'Copied' : 'Copy'}</span>
                     </button>
                     <a
-                      href="/admin"
+                      href="/admin-traffic"
                       onClick={(e) => {
                         e.preventDefault();
                         navigateToPage('admin');

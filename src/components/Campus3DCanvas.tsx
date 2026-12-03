@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { latLngToLocal, type CampusGpsProjection } from '../data/campusGeometry';
 import type { GeolocationStatus, LiveGpsPosition } from '../hooks/useGeolocation';
-import { buildCampusWorld, type CampusTheme, type IdentifierAnchor } from '../scene/buildCampusWorld';
+import { buildCampusWorld, type CampusTheme, type IdentifierAnchor, type TrafficZoneSpec } from '../scene/buildCampusWorld';
 import { createCampusTextures } from '../scene/campusTextures';
 import type { ComputedCampusRoute } from '../utils/pathfinding';
 import type { EdgeTrafficSummary } from '../utils/trafficDensity';
@@ -38,6 +38,7 @@ export interface Campus3DCanvasProps {
   activeRoute: ComputedCampusRoute | null;
   activeRoutes?: ComputedCampusRoute[];
   trafficSegments?: EdgeTrafficSummary[];
+  trafficZones?: TrafficZoneSpec[];
   selectedPlaceId: string | null;
   selectedPlaceIds?: string[];
   introActive?: boolean;
@@ -82,6 +83,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
   activeRoute,
   activeRoutes,
   trafficSegments,
+  trafficZones,
   selectedPlaceId,
   selectedPlaceIds,
   introActive = false,
@@ -230,6 +232,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
     if (!world) return;
     world.setPointMarkersVisible(mode !== 'admin');
     if (mode === 'admin') {
+      world.setCampusPathways(null);
       world.setNavigationRoutes([]);
       world.setTrafficSegments(
         (trafficSegments ?? []).map((seg) => ({
@@ -238,19 +241,41 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
           level: seg.level,
         })),
       );
+      world.setTrafficZones(trafficZones ?? []);
       projectIdentifiersRef.current?.();
       renderImmediateRef.current?.();
       return;
     }
 
     world.setTrafficSegments([]);
-    // User view keeps navigation pathways strictly in high-visibility green tones
-    const routePalette: Array<{ color: string; halo: string }> = [
-      { color: '#22c55e', halo: '#86efac' },
-      { color: '#16a34a', halo: '#4ade80' },
-      { color: '#15803d', halo: '#86efac' },
-      { color: '#4ade80', halo: '#bbf7d0' },
-    ];
+    world.setTrafficZones([]);
+    const overviewPathwayColor =
+      routeModeRef.current === 'red' ? '#FCA5A5'
+        : routeModeRef.current === 'blue' ? '#93C5FD'
+          : '#86EFAC';
+    world.setCampusPathways(overviewPathwayColor);
+    // User view keeps navigation pathways strictly in the assigned group colour
+    const routePalette: Array<{ color: string; halo: string }> =
+      routeModeRef.current === 'red'
+        ? [
+            { color: '#DC2626', halo: '#FCA5A5' },
+            { color: '#B91C1C', halo: '#F87171' },
+            { color: '#EF4444', halo: '#FECACA' },
+            { color: '#991B1B', halo: '#FCA5A5' },
+          ]
+        : routeModeRef.current === 'blue'
+          ? [
+              { color: '#2563EB', halo: '#93C5FD' },
+              { color: '#1D4ED8', halo: '#60A5FA' },
+              { color: '#3B82F6', halo: '#BFDBFE' },
+              { color: '#1E40AF', halo: '#93C5FD' },
+            ]
+          : [
+              { color: '#16A34A', halo: '#86EFAC' },
+              { color: '#15803D', halo: '#4ADE80' },
+              { color: '#22C55E', halo: '#BBF7D0' },
+              { color: '#166534', halo: '#86EFAC' },
+            ];
     const resolvedRoutes =
       activeRoutes && activeRoutes.length > 0
         ? activeRoutes
@@ -268,12 +293,14 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
         .map((r, idx) => ({
           points: r.campusPathLatLng.map(latLngToLocal),
           targetLocal: latLngToLocal(r.entranceLatLng),
-          colorHex: resolvedRoutes.length > 1 ? routePalette[idx % routePalette.length].color : undefined,
-          haloHex: resolvedRoutes.length > 1 ? routePalette[idx % routePalette.length].halo : undefined,
+          // Pass the group colour explicitly even for a single route so it
+          // never inherits another group's material colour in a reused canvas.
+          colorHex: routePalette[idx % routePalette.length].color,
+          haloHex: routePalette[idx % routePalette.length].halo,
         })),
     );
     renderImmediateRef.current?.();
-  }, [mode, trafficSegments, activeRoute, activeRoutes, sceneReady]);
+  }, [mode, routeMode, trafficSegments, trafficZones, activeRoute, activeRoutes, sceneReady]);
 
   useEffect(() => {
     projectIdentifiersRef.current?.();
@@ -329,13 +356,43 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
     const camera = new THREE.PerspectiveCamera(45, width / height, 2.0, 4200);
 
     const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
-    const world = buildCampusWorld(
-      scene,
-      textures,
-      isSoftwareGl,
-      themeRef.current,
-      routeModeRef.current,
-    );
+
+    // Generate the campus canvas textures before constructing any material that
+    // references them. These textures are local canvas assets, not remote image URLs.
+    let textures: ReturnType<typeof createCampusTextures>;
+    try {
+      textures = createCampusTextures(maxAnisotropy);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      setRenderFallbackMessage(`Campus textures could not be initialized: ${reason}`);
+      envTarget?.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+      return;
+    }
+
+    let world: ReturnType<typeof buildCampusWorld>;
+    try {
+      world = buildCampusWorld(
+        scene,
+        textures,
+        isSoftwareGl,
+        themeRef.current,
+        routeModeRef.current,
+      );
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      textures.dispose();
+      setRenderFallbackMessage(`Campus map could not be rendered: ${reason}`);
+      envTarget?.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+      return;
+    }
     world.setPointMarkersVisible(modeRef.current !== 'admin');
     worldHandleRef.current = world;
     setIdentifierList(world.identifierAnchors);
@@ -606,11 +663,11 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
       const ch = container.clientHeight || window.innerHeight;
       camera.updateMatrixWorld();
 
-      // Project live on-campus GPS "YOU" badge ONLY in user mode (never in admin mode)
+      // Project the live GPS "YOU" badge in user mode, including outside-campus approach
       const gpsEl = gpsLabelRef.current;
       const gState = targetGpsRef.current;
       if (gpsEl) {
-        if (modeRef.current === 'user' && gState.hasFix && gState.onCampus && gpsInitialized) {
+        if (modeRef.current === 'user' && gState.hasFix && gpsInitialized) {
           _projVec.set(smoothedGpsX, 14.5, smoothedGpsZ).project(camera);
           if (_projVec.z <= 1 && _projVec.z >= -1) {
             const gx = (_projVec.x * 0.5 + 0.5) * cw;
@@ -832,7 +889,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
           smoothedGpsZ,
           gState.accuracy,
           gState.headingDeg,
-          gState.onCampus,
+          gState.hasFix,
         );
 
         // Center onto user's GPS position ONLY once per session so camera never moves on its own
@@ -929,66 +986,26 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
     };
   }, []);
 
-  const getBadgeStyle = (accent: IdentifierAnchor['accent'], isSelected: boolean) => {
-    if (isSelected) {
-      return 'border-blue-600 bg-blue-600 text-white ring-2 ring-sky-300/90 shadow-[0_6px_18px_rgba(37,99,235,0.4)] dark:border-sky-300 dark:shadow-[0_0_18px_rgba(56,189,248,0.65)]';
+  const getBadgeStyle = (_accent: IdentifierAnchor['accent'], isSelected: boolean) => {
+    if (routeMode === 'red') {
+      return isSelected
+        ? 'border-red-700 bg-red-600 text-white ring-2 ring-red-300 shadow-xl dark:border-red-400 dark:bg-red-600'
+        : 'border-red-500 bg-white/95 text-red-800 shadow-lg hover:bg-red-50 dark:border-red-400 dark:bg-red-950/95 dark:text-red-100';
     }
-    switch (accent) {
-      case 'food':
-        return 'border-orange-500 bg-white/95 text-orange-900 shadow-lg hover:bg-orange-50 dark:border-orange-400 dark:bg-gradient-to-r dark:from-orange-950/95 dark:to-amber-950/95 dark:text-orange-100 dark:shadow-[0_6px_22px_rgba(251,146,60,0.45)] dark:hover:from-orange-900';
-      case 'art':
-        return 'border-pink-500 bg-white/95 text-pink-900 shadow-lg hover:bg-pink-50 dark:border-pink-400 dark:bg-gradient-to-r dark:from-pink-950/95 dark:to-fuchsia-950/95 dark:text-pink-100 dark:shadow-[0_6px_22px_rgba(244,114,182,0.45)] dark:hover:from-pink-900';
-      case 'show':
-        return 'border-purple-500 bg-white/95 text-purple-900 shadow-lg hover:bg-purple-50 dark:border-purple-400 dark:bg-gradient-to-r dark:from-purple-950/95 dark:to-fuchsia-950/95 dark:text-purple-100 dark:shadow-[0_6px_22px_rgba(192,132,252,0.5)] dark:hover:from-purple-900';
-      case 'thrift':
-        return 'border-teal-600 bg-white/95 text-teal-900 shadow-lg hover:bg-teal-50 dark:border-teal-400 dark:bg-gradient-to-r dark:from-teal-950/95 dark:to-emerald-950/95 dark:text-teal-100 dark:shadow-[0_6px_22px_rgba(45,212,191,0.45)] dark:hover:from-teal-900';
-      case 'sim':
-        return 'border-indigo-500 bg-white/95 text-indigo-900 shadow-lg hover:bg-indigo-50 dark:border-indigo-400 dark:bg-gradient-to-r dark:from-indigo-950/95 dark:to-cyan-950/95 dark:text-indigo-100 dark:shadow-[0_6px_22px_rgba(129,140,248,0.48)] dark:hover:from-indigo-900';
-      case 'service':
-        return 'border-amber-500 bg-white/95 text-amber-950 shadow-lg hover:bg-amber-50 dark:border-amber-400 dark:bg-gradient-to-r dark:from-amber-950/95 dark:to-orange-950/95 dark:text-amber-100 dark:shadow-[0_6px_22px_rgba(245,158,11,0.48)] dark:hover:from-amber-900';
-      case 'dark':
-        return 'border-slate-700 bg-slate-900 text-indigo-100 shadow-lg hover:bg-slate-800 dark:border-indigo-400 dark:bg-gradient-to-r dark:from-slate-950 dark:to-indigo-950 dark:text-indigo-100 dark:shadow-[0_6px_22px_rgba(99,102,241,0.52)]';
-      case 'music':
-        return 'border-rose-500 bg-white/95 text-rose-900 shadow-lg hover:bg-rose-50 dark:border-rose-400 dark:bg-gradient-to-r dark:from-rose-950/95 dark:to-pink-950/95 dark:text-rose-100 dark:shadow-[0_6px_22px_rgba(244,63,94,0.5)] dark:hover:from-rose-900';
-      case 'puppet':
-        return 'border-red-600 bg-white/95 text-red-900 shadow-lg hover:bg-red-50 dark:border-red-400 dark:bg-gradient-to-r dark:from-red-950/95 dark:to-amber-950/95 dark:text-red-100 dark:shadow-[0_6px_22px_rgba(239,68,68,0.5)] dark:hover:from-red-900';
-      case 'auditorium':
-        return 'border-violet-600 bg-white/95 text-violet-950 shadow-lg hover:bg-violet-50 dark:border-violet-400 dark:bg-gradient-to-r dark:from-violet-950/95 dark:to-purple-950/95 dark:text-violet-100 dark:shadow-[0_6px_22px_rgba(168,85,247,0.55)] dark:hover:from-violet-900';
-      case 'parking':
-        return 'border-sky-600 bg-white/95 text-sky-900 shadow-lg hover:bg-sky-50 dark:border-sky-400 dark:bg-gradient-to-r dark:from-sky-950/95 dark:to-slate-900/95 dark:text-sky-100 dark:shadow-[0_6px_22px_rgba(56,189,248,0.45)] dark:hover:from-sky-900';
-      default:
-        return 'border-amber-500 bg-white/95 text-amber-950 shadow-lg hover:bg-amber-50 dark:border-amber-300/85 dark:bg-slate-950/95 dark:text-amber-100 dark:hover:bg-slate-900';
+    if (routeMode === 'blue') {
+      return isSelected
+        ? 'border-blue-700 bg-blue-600 text-white ring-2 ring-blue-300 shadow-xl dark:border-blue-400 dark:bg-blue-600'
+        : 'border-blue-500 bg-white/95 text-blue-800 shadow-lg hover:bg-blue-50 dark:border-blue-400 dark:bg-blue-950/95 dark:text-blue-100';
     }
+    return isSelected
+      ? 'border-green-700 bg-green-600 text-white ring-2 ring-green-300 shadow-xl dark:border-green-400 dark:bg-green-600'
+      : 'border-green-600 bg-white/95 text-green-800 shadow-lg hover:bg-green-50 dark:border-green-400 dark:bg-green-950/95 dark:text-green-100';
   };
 
-  const getPointerStemColor = (accent: IdentifierAnchor['accent'], isSelected: boolean) => {
-    if (isSelected) return 'border-t-blue-600 dark:border-t-sky-300';
-    switch (accent) {
-      case 'food':
-        return 'border-t-orange-500 dark:border-t-orange-400';
-      case 'art':
-        return 'border-t-pink-500 dark:border-t-pink-400';
-      case 'show':
-        return 'border-t-purple-500 dark:border-t-purple-400';
-      case 'thrift':
-        return 'border-t-teal-600 dark:border-t-teal-400';
-      case 'sim':
-        return 'border-t-indigo-500 dark:border-t-indigo-400';
-      case 'service':
-        return 'border-t-amber-500 dark:border-t-amber-400';
-      case 'dark':
-        return 'border-t-slate-900 dark:border-t-indigo-400';
-      case 'music':
-        return 'border-t-rose-500 dark:border-t-rose-400';
-      case 'puppet':
-        return 'border-t-red-600 dark:border-t-red-400';
-      case 'auditorium':
-        return 'border-t-violet-600 dark:border-t-violet-400';
-      case 'parking':
-        return 'border-t-sky-600 dark:border-t-sky-400';
-      default:
-        return 'border-t-amber-500 dark:border-t-amber-300';
-    }
+  const getPointerStemColor = (_accent: IdentifierAnchor['accent'], _isSelected: boolean) => {
+    if (routeMode === 'red') return 'border-t-red-600 dark:border-t-red-400';
+    if (routeMode === 'blue') return 'border-t-blue-600 dark:border-t-blue-400';
+    return 'border-t-green-600 dark:border-t-green-400';
   };
 
   const renderAccentIcon = (accent: IdentifierAnchor['accent']) => {
@@ -1033,6 +1050,9 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
           identifierList.map((anchor) => {
             if (!anchor.label) return null;
             const targetPlaceId = anchor.placeId ?? anchor.id;
+            const displayLabel = routeMode === 'red' && targetPlaceId === 'spot-simulation-pathway'
+              ? 'Group B Registration'
+              : anchor.label;
             const isSelected =
               selectedPlaceId === targetPlaceId ||
               Boolean(selectedPlaceIds?.includes(targetPlaceId));
@@ -1045,7 +1065,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
                 }}
                 onClick={() => onSelectPlace(targetPlaceId)}
                 style={{ opacity: 0, left: 0, top: 0 }}
-                aria-label={`Navigate to ${anchor.label}`}
+                aria-label={`Navigate to ${displayLabel}`}
                 className="group absolute flex cursor-pointer flex-col items-center"
               >
                 <span
@@ -1055,7 +1075,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
                   )}`}
                 >
                   {renderAccentIcon(anchor.accent)}
-                  <span>{anchor.label}</span>
+                  <span>{displayLabel}</span>
                 </span>
                 <span
                   className={`h-0 w-0 border-x-[5px] border-t-[6px] border-x-transparent sm:border-x-[8px] sm:border-t-[9px] ${getPointerStemColor(
@@ -1079,7 +1099,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
                 <span className="relative inline-flex items-center gap-1 rounded-full border-2 border-red-950 bg-red-600 px-2.5 py-0.5 text-[10px] font-black tracking-wide text-white shadow-[0_6px_22px_rgba(239,68,68,0.95)] ring-2 ring-rose-300 sm:px-3 sm:text-[11px] dark:border-red-950 dark:bg-red-500 dark:text-white dark:shadow-[0_0_24px_rgba(248,113,113,0.95)]">
                   <span className="pointer-events-none absolute -inset-1 animate-ping rounded-full bg-red-400/55" />
                   <LocateFixed className="relative h-3 w-3 shrink-0" />
-                  <span className="relative">YOU · I am here</span>
+                  <span className="relative">{gpsProjection?.onCampus === false ? 'YOU · Outside school' : 'YOU · I am here'}</span>
                 </span>
                 <span className="h-0 w-0 border-x-[6px] border-t-[7px] border-x-transparent border-t-red-950" />
               </>
@@ -1088,7 +1108,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
                 <span className="relative inline-flex items-center gap-1 rounded-full border-2 border-blue-950 bg-blue-600 px-2.5 py-0.5 text-[10px] font-black tracking-wide text-white shadow-[0_6px_22px_rgba(37,99,235,0.95)] ring-2 ring-sky-300 sm:px-3 sm:text-[11px] dark:border-blue-950 dark:bg-blue-500 dark:text-white dark:shadow-[0_0_24px_rgba(56,189,248,0.95)]">
                   <span className="pointer-events-none absolute -inset-1 animate-ping rounded-full bg-blue-400/55" />
                   <LocateFixed className="relative h-3 w-3 shrink-0" />
-                  <span className="relative">YOU · I am here</span>
+                  <span className="relative">{gpsProjection?.onCampus === false ? 'YOU · Outside school' : 'YOU · I am here'}</span>
                 </span>
                 <span className="h-0 w-0 border-x-[6px] border-t-[7px] border-x-transparent border-t-blue-950" />
               </>
@@ -1097,7 +1117,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
                 <span className="relative inline-flex items-center gap-1 rounded-full border-2 border-green-950 bg-green-500 px-2.5 py-0.5 text-[10px] font-black tracking-wide text-white shadow-[0_6px_22px_rgba(34,197,94,0.85)] ring-2 ring-green-300 sm:px-3 sm:text-[11px] dark:border-green-950 dark:bg-green-400 dark:text-green-950 dark:shadow-[0_0_22px_rgba(74,222,128,0.95)]">
                   <span className="pointer-events-none absolute -inset-1 animate-ping rounded-full bg-green-400/55" />
                   <LocateFixed className="relative h-3 w-3 shrink-0" />
-                  <span className="relative">YOU · I am here</span>
+                  <span className="relative">{gpsProjection?.onCampus === false ? 'YOU · Outside school' : 'YOU · I am here'}</span>
                 </span>
                 <span className="h-0 w-0 border-x-[6px] border-t-[7px] border-x-transparent border-t-green-950" />
               </>

@@ -139,3 +139,35 @@ test('CoordinateAveragingBuffer and GpsKalmanFilter smooth jitter and track relo
   assert.ok(Math.abs(far.lat - (BASE.lat + 0.0004)) < 1e-8, 'Kalman + buffer must snap on real >25m move');
 });
 
+
+test('filterGpsSample rejects duplicate and out-of-order GPS timestamps', () => {
+  const initial = filterGpsSample(null, BASE);
+  const duplicate = filterGpsSample(initial.sample, { ...BASE, timestamp: BASE.timestamp });
+  assert.equal(duplicate.accepted, false);
+  assert.equal(duplicate.reason, 'stale');
+  const older = filterGpsSample(initial.sample, { ...BASE, timestamp: BASE.timestamp - 1 });
+  assert.equal(older.accepted, false);
+  assert.equal(older.reason, 'stale');
+});
+
+test('deterministic GPS movement stress: 1,000 clean pedestrian fixes move promptly and reject replayed timestamps', () => {
+  for (let i = 0; i < 1000; i++) {
+    const previous: RawGpsSample = {
+      ...BASE,
+      lat: BASE.lat + i * 0.000001,
+      speed: 1.2,
+      timestamp: 10_000 + i * 5_000,
+    };
+    const incoming: RawGpsSample = {
+      ...previous,
+      lat: previous.lat + 0.00005,
+      timestamp: previous.timestamp + 3_000,
+    };
+    const moved = filterGpsSample(previous, incoming);
+    assert.equal(moved.accepted, true, `walking fix ${i} should be accepted`);
+    assert.equal(moved.reason, 'moved');
+    const replay = filterGpsSample(moved.sample, incoming);
+    assert.equal(replay.accepted, false);
+    assert.equal(replay.reason, 'stale');
+  }
+});

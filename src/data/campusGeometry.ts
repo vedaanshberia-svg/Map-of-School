@@ -325,7 +325,6 @@ export const WALK_EDGES: Array<[string, string]> = [
   ['s2', 's1'],
   ['s1', 'pitchSW'],
   ['pitchSW', 'pitchW'],
-  ['s1', 'fc'],
 ];
 
 // Food Stalls one-way flow: enter from side (Aent -> Ain), front dais (Ain -> puppetStage), exit from front (puppetStage -> Afront -> oldFrontAve)
@@ -740,7 +739,7 @@ export const CAMPUS_PLACES: CampusPlace[] = [
     buildingName: 'Yoga Pavilion',
     floor: 'Check-In & Info Pavilion',
     description:
-      'Zephyr 2026 Registration Desk at the Yoga Pavilion where every visitor checks in to record attendance and launch guided navigation.',
+      'Zephyr 2026 Registration Desk at the Yoga Pavilion where each parent group completes GPS-verified registration before guided campus navigation.',
     keywords: ['registration', 'desk', 'yoga', 'pavilion', 'check-in', 'entry', 'pass'],
     entranceNodeId: 'postFieldSouth',
     local: REGISTRATION_DESK_LOCAL,
@@ -873,7 +872,9 @@ export function projectGpsToCampusWorld(
   return {
     local,
     onCampus,
-    distanceToCampusMeters: onCampus ? 0 : edgeDist,
+    // Keep true boundary distance even within the GPS tolerance band. Geofence
+    // hysteresis uses this value to avoid treating a near-edge outside fix as entry.
+    distanceToCampusMeters: insideExact ? 0 : edgeDist,
     bearingDeg,
   };
 }
