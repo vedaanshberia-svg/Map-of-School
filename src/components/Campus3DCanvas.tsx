@@ -329,13 +329,43 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
     const camera = new THREE.PerspectiveCamera(45, width / height, 2.0, 4200);
 
     const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
-    const world = buildCampusWorld(
-      scene,
-      textures,
-      isSoftwareGl,
-      themeRef.current,
-      routeModeRef.current,
-    );
+
+    // Generate the campus canvas textures before constructing any material that
+    // references them. These textures are local canvas assets, not remote image URLs.
+    let textures: ReturnType<typeof createCampusTextures>;
+    try {
+      textures = createCampusTextures(maxAnisotropy);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      setRenderFallbackMessage(`Campus textures could not be initialized: ${reason}`);
+      envTarget?.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+      return;
+    }
+
+    let world: ReturnType<typeof buildCampusWorld>;
+    try {
+      world = buildCampusWorld(
+        scene,
+        textures,
+        isSoftwareGl,
+        themeRef.current,
+        routeModeRef.current,
+      );
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      textures.dispose();
+      setRenderFallbackMessage(`Campus map could not be rendered: ${reason}`);
+      envTarget?.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+      return;
+    }
     world.setPointMarkersVisible(modeRef.current !== 'admin');
     worldHandleRef.current = world;
     setIdentifierList(world.identifierAnchors);
