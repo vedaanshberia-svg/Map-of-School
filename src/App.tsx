@@ -324,6 +324,34 @@ function CampusNavigatorApp() {
     }
   }, []);
 
+  const handleAdminLogin = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setAdminLoginError(null);
+    try {
+      const response = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: adminPassword }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setAdminLoginError(typeof data.error === 'string' ? data.error : 'Administrator sign-in failed.');
+        return;
+      }
+      setAdminAuthorized(true);
+      setAdminAuthConfigured(true);
+      setAdminPassword('');
+    } catch {
+      setAdminLoginError('Could not contact the administrator sign-in service.');
+    }
+  }, [adminPassword]);
+
+  const handleAdminLogout = useCallback(async () => {
+    await fetch('/api/admin/logout', { method: 'POST' }).catch(() => {});
+    setAdminAuthorized(false);
+    setAdminTraffic(null);
+  }, []);
+
   useEffect(() => {
     const handlePopState = () => {
       setActivePage(readPageFromLocation());
@@ -1160,6 +1188,31 @@ function CampusNavigatorApp() {
         onSelectPlace={isAdmin ? () => {} : handleSelectPlace}
       />
 
+      {isAdmin && adminAuthorized !== true && (
+        <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-sm">
+          <section className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl dark:border-indigo-400/40 dark:bg-[#151640] dark:text-white">
+            <div className="flex items-center gap-2">
+              <Lock className="h-5 w-5 text-indigo-600 dark:text-cyan-300" />
+              <h2 className="text-base font-bold">Administrator sign-in</h2>
+            </div>
+            {adminAuthConfigured === null ? (
+              <p className="mt-3 text-sm text-slate-600 dark:text-indigo-200">Checking administrator access…</p>
+            ) : adminAuthConfigured === false ? (
+              <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                Administrator access is not configured on this deployment. Set both <code>ADMIN_DASHBOARD_PASSWORD</code> and <code>ADMIN_SESSION_SECRET</code> in the hosting environment before using the dashboard.
+              </div>
+            ) : (
+              <form onSubmit={handleAdminLogin} className="mt-3 space-y-3">
+                <label className="block text-xs font-semibold" htmlFor="admin-dashboard-password">Dashboard password</label>
+                <input id="admin-dashboard-password" type="password" autoComplete="current-password" value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 dark:border-indigo-400/40 dark:bg-[#0e1233] dark:text-white" required />
+                {adminLoginError && <p role="alert" className="text-xs text-rose-600 dark:text-rose-300">{adminLoginError}</p>}
+                <button type="submit" className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-sm font-bold text-white hover:bg-indigo-500">Sign in to traffic dashboard</button>
+              </form>
+            )}
+          </section>
+        </div>
+      )}
+
       {/* Slim Horizontal Top Bar */}
       <header className="pointer-events-none fixed top-2.5 right-2.5 left-2.5 z-20 flex flex-col gap-1.5 sm:top-3 sm:right-4 sm:left-4">
         <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 text-slate-900 shadow-lg backdrop-blur-sm dark:border-fuchsia-400/50 dark:bg-[#14153f]/95 dark:text-slate-50">
@@ -1589,6 +1642,18 @@ function CampusNavigatorApp() {
           >
             <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
               <span className="font-bold text-slate-900 dark:text-white">Crowd Areas</span>
+            <div className="flex items-center gap-1" role="group" aria-label="Filter traffic by parent group">
+              {([
+                { value: 'all', label: 'All' },
+                { value: 'A', label: 'A' },
+                { value: 'B', label: 'B' },
+                { value: 'C', label: 'C' },
+              ] as const).map((option) => (
+                <button key={option.value} type="button" aria-pressed={adminGroupFilter === option.value} onClick={() => setAdminGroupFilter(option.value)} className={`rounded-md border px-2 py-1 text-[10px] font-bold ${adminGroupFilter === option.value ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-700 dark:border-indigo-400/40 dark:bg-[#11153d] dark:text-indigo-100'}`}>
+                  {option.label}
+                </button>
+              ))}
+            </div>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                 <span className="h-2.5 w-4 rounded-full bg-sky-600" />
                 Blue (Clear)
@@ -1598,12 +1663,8 @@ function CampusNavigatorApp() {
                 Yellow (Moderate)
               </span>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                <span className="h-2.5 w-4 rounded-full bg-amber-800" />
-                Brown (Dense)
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                 <span className="h-2.5 w-4 rounded-full bg-red-600" />
-                Red (Heavy)
+                Red (High / congested)
               </span>
             </div>
 
@@ -1612,8 +1673,10 @@ function CampusNavigatorApp() {
                 data-testid="admin-active-visitors"
                 className="rounded-md bg-slate-100 px-2.5 py-0.5 font-bold text-slate-900 dark:bg-indigo-950/80 dark:text-cyan-200"
               >
-                People Tracked: {adminTraffic?.totalActiveVisitors ?? 0}
+                Active devices: {adminTraffic?.totalActiveVisitors ?? 0}
               </span>
+              <span className="text-[10px] text-slate-500 dark:text-indigo-200">A {adminTraffic?.groupCounts?.A ?? 0} · B {adminTraffic?.groupCounts?.B ?? 0} · C {adminTraffic?.groupCounts?.C ?? 0}</span>
+              {adminAuthorized && <button type="button" onClick={() => void handleAdminLogout()} className="rounded-md border border-slate-300 px-2 py-1 font-semibold hover:bg-slate-100 dark:border-indigo-400/40 dark:hover:bg-indigo-950">Sign out</button>}
             </div>
           </div>
         )}
