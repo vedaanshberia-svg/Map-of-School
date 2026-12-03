@@ -191,11 +191,20 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
       const phase = showStarted && arrivedAtTargetId === 'spot-stageshow' ? 'at-show' : 'going-to-show';
       return decision(phase, 'spot-stageshow', 'Stage Show · Auditorium', showStarted ? 'Stage Show in progress' : 'Proceed to Stage Show', 'The Stage Show begins at 9:45 AM. Stay at the auditorium until 10:30 AM.', true);
     }
+    if (nowMinutes >= minute(10, 30) && !groupBExplorationEndConfirmed) {
+      return decision(
+        'schedule-review-required',
+        null,
+        null,
+        'Group B exploration end needs confirmation',
+        ZEPHYR_SCHEDULE_NOTES.groupBExplorationEnd.message + ' Confirm the noon end before enabling automatic Group B exploration navigation.',
+        false,
+        -1,
+        true,
+      );
+    }
     const exploreNow = explore(minute(10, 30), minute(12, 0));
     if (exploreNow) return exploreNow;
-    if (nowMinutes >= minute(12, 0) && !groupBExplorationEndConfirmed) {
-      return decision('schedule-review-required', null, null, 'Administrator confirmation required', ZEPHYR_SCHEDULE_NOTES.groupBExplorationEnd.message, false, -1, true);
-    }
     if (nowMinutes >= minute(12, 5) && nowMinutes < minute(12, 20)) {
       return decision('going-to-show', 'spot-ensemble', 'Mime Show', 'Proceed to Mime Show', 'The Mime Show begins at 12:10 PM. Reaching the field does not complete the show.', true);
     }
