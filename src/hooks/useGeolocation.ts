@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { localToLatLng, pxToLocal } from '../data/campusGeometry';
 import {
   CoordinateAveragingBuffer,
   GpsKalmanFilter,
@@ -44,19 +43,10 @@ const HIGH_PRECISION_WATCH_OPTIONS: PositionOptions = {
   maximumAge: 0,
 };
 
-const wetGardenEastLatLng = localToLatLng(pxToLocal(1180, 446));
-
 export function useGeolocation(): UseGeolocationReturn {
-  const [status, setStatus] = useState<GeolocationStatus>('granted');
-  const [position, setPosition] = useState<LiveGpsPosition | null>({
-    lat: wetGardenEastLatLng.lat,
-    lng: wetGardenEastLatLng.lng,
-    accuracy: 8,
-    heading: null,
-    speed: null,
-    timestamp: Date.now(),
-    source: 'gps',
-  });
+  const [status, setStatus] = useState<GeolocationStatus>('idle');
+  // Never seed the map with a fictional coordinate. A pointer appears only after a real fix.
+  const [position, setPosition] = useState<LiveGpsPosition | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const watchIdRef = useRef<number | null>(null);
   const startedRef = useRef(false);
@@ -89,10 +79,10 @@ export function useGeolocation(): UseGeolocationReturn {
             setPosition({
               lat: result.sample.lat,
               lng: result.sample.lng,
-              accuracy: result.sample.accuracy,
-              heading: result.sample.heading,
-              speed: result.sample.speed,
-              timestamp: result.sample.timestamp,
+              accuracy: incoming.accuracy,
+              heading: incoming.heading,
+              speed: incoming.speed,
+              timestamp: incoming.timestamp,
               source,
             });
           }
@@ -108,10 +98,11 @@ export function useGeolocation(): UseGeolocationReturn {
       setPosition({
         lat: smoothed.lat,
         lng: smoothed.lng,
-        accuracy: smoothed.accuracy,
-        heading: smoothed.heading,
-        speed: smoothed.speed,
-        timestamp: smoothed.timestamp,
+        // Preserve the accuracy reported by the device for strict arrival checks.
+        accuracy: incoming.accuracy,
+        heading: incoming.heading,
+        speed: incoming.speed,
+        timestamp: incoming.timestamp,
         source,
       });
     },
@@ -121,6 +112,11 @@ export function useGeolocation(): UseGeolocationReturn {
   const applyGpsFix = useCallback(
     (pos: GeolocationPosition) => {
       const now = Date.now();
+      if (pos.timestamp > 0 && now - pos.timestamp > 15_000) {
+        setStatus('error');
+        setErrorMessage('The device returned a stale location fix. Waiting for a fresh GPS reading.');
+        return;
+      }
       const nativeHeading =
         pos.coords.heading !== null && Number.isFinite(pos.coords.heading)
           ? pos.coords.heading
@@ -139,39 +135,8 @@ export function useGeolocation(): UseGeolocationReturn {
     [applySample],
   );
 
-  const tryNetworkFallback = useCallback(async () => {
-    if (networkFallbackTriedRef.current) return;
-    networkFallbackTriedRef.current = true;
-    try {
-      const resp = await fetch('/api/geolocation/fallback', { method: 'POST' });
-      if (!resp.ok) return;
-      const data = (await resp.json()) as {
-        lat?: number;
-        lng?: number;
-        accuracy?: number;
-      };
-      if (
-        typeof data.lat === 'number' &&
-        Number.isFinite(data.lat) &&
-        typeof data.lng === 'number' &&
-        Number.isFinite(data.lng)
-      ) {
-        applySample(
-          {
-            lat: data.lat,
-            lng: data.lng,
-            accuracy: typeof data.accuracy === 'number' ? data.accuracy : 45,
-            heading: compassHeadingRef.current,
-            speed: null,
-            timestamp: Date.now(),
-          },
-          'network',
-        );
-      }
-    } catch {
-      // Optional network fallback unavailable
-    }
-  }, [applySample]);
+  // IP / network location is intentionally not used for precise campus navigation.
+  const tryNetworkFallback = useCallback(async () => {}, []);
 
   const handleGpsError = useCallback(
     (err: GeolocationPositionError) => {
@@ -180,7 +145,10 @@ export function useGeolocation(): UseGeolocationReturn {
         setStatus('denied');
         setErrorMessage('Allow precise device location in browser/OS settings.');
       } else if (err.code === err.TIMEOUT || err.code === err.POSITION_UNAVAILABLE) {
-        void tryNetworkFallback();
+        setStatus('error');
+        setErrorMessage(err.code === err.TIMEOUT
+          ? 'GPS is taking longer than expected. Keep location enabled and wait for a fresh fix.'
+          : 'The device could not determine a GPS location. Move to a clearer area and retry.');
       }
     },
     [clearExistingWatch, tryNetworkFallback],
@@ -196,24 +164,21 @@ export function useGeolocation(): UseGeolocationReturn {
     }
 
     startedRef.current = true;
+    setStatus('prompting');
     navigator.geolocation.getCurrentPosition(
       applyGpsFix,
       handleGpsError,
+      HIGH_PRECISION_WATCH_OPTIONS,
     );
     watchIdRef.current = navigator.geolocation.watchPosition(
       applyGpsFix,
       handleGpsError,
+      HIGH_PRECISION_WATCH_OPTIONS,
     );
   }, [applyGpsFix, handleGpsError, tryNetworkFallback]);
 
   const requestPreciseLocation = useCallback(() => {
     if (typeof navigator === 'undefined') return;
-
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => {
-        // Microphone permission handled
-      });
-    }
 
     if (!('geolocation' in navigator)) {
       setStatus('unavailable');
@@ -266,6 +231,7 @@ export function useGeolocation(): UseGeolocationReturn {
 
     if (typeof window !== 'undefined') {
       window.addEventListener('deviceorientationabsolute', handleOrientation, true);
+      window.addEventListener('deviceorientation', handleOrientation, true);
     }
 
     const highFreqPollInterval = window.setInterval(() => {
@@ -284,6 +250,7 @@ export function useGeolocation(): UseGeolocationReturn {
       clearExistingWatch();
       if (typeof window !== 'undefined') {
         window.removeEventListener('deviceorientationabsolute', handleOrientation, true);
+        window.removeEventListener('deviceorientation', handleOrientation, true);
       }
     };
   }, [applyGpsFix, clearExistingWatch, startWatchOnce]);
