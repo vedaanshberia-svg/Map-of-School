@@ -452,25 +452,176 @@ app.get('/api/admin/traffic', requireAdmin, async (req, res) => {
   }
 });
 
-app.get('/api/config', (_req, res) => {
+app.get('/api/config', async (_req, res) => {
   const mapsApiKey =
     process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
-  res.json({
-    campusCenter: { lat: CAMPUS_LAT, lng: CAMPUS_LNG },
-    mapsApiKey,
-    hasMapsApiKey: Boolean(mapsApiKey && mapsApiKey !== 'MY_GOOGLE_MAPS_API_KEY'),
-    zephyrEventDate: process.env.ZEPHYR_EVENT_DATE || null,
-    groupBExplorationEndConfirmed: process.env.ZEPHYR_GROUP_B_NOON_END_CONFIRMED === 'true',
-    groupCMimeAndDispersalResolution:
-      process.env.ZEPHYR_GROUP_C_CONFLICT_RESOLUTION === 'mime-then-dispersal' ||
-      process.env.ZEPHYR_GROUP_C_CONFLICT_RESOLUTION === 'dispersal-only'
-        ? process.env.ZEPHYR_GROUP_C_CONFLICT_RESOLUTION
-        : null,
-    groupBMimeEndMinutes: parseClockMinutes(process.env.ZEPHYR_GROUP_B_MIME_END),
-    groupCMimeEndMinutes: parseClockMinutes(process.env.ZEPHYR_GROUP_C_MIME_END),
-    arrivalRadiusMeters: parsePositiveMeters(process.env.ZEPHYR_DESTINATION_ARRIVAL_RADIUS_METERS),
-    hasSharedTrafficStore,
-  });
+  try {
+    const settings = await readZephyrAdminSettings();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      campusCenter: { lat: CAMPUS_LAT, lng: CAMPUS_LNG },
+      mapsApiKey,
+      hasMapsApiKey: Boolean(mapsApiKey && mapsApiKey !== 'MY_GOOGLE_MAPS_API_KEY'),
+      zephyrEventDate: settings.event_date,
+      groupBExplorationEndConfirmed: settings.group_b_exploration_end_confirmed,
+      groupCMimeAndDispersalResolution: settings.group_c_conflict_resolution,
+      groupBMimeEndMinutes: settings.group_b_mime_end_minutes,
+      groupCMimeEndMinutes: settings.group_c_mime_end_minutes,
+      arrivalRadiusMeters: settings.destination_arrival_radius_meters,
+      hasSharedTrafficStore,
+    });
+  } catch {
+    res.status(503).json({ error: 'The administrator settings service is temporarily unavailable.' });
+  }
+});
+
+app.get('/api/admin/settings', requireAdmin, async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const settings = await readZephyrAdminSettings();
+    res.json({
+      storageConfigured: hasSharedTrafficStore,
+      settings: {
+        eventDate: settings.event_date,
+        groupBExplorationEndConfirmed: settings.group_b_exploration_end_confirmed,
+        groupBMimeEndMinutes: settings.group_b_mime_end_minutes,
+        groupCMimeAndDispersalResolution: settings.group_c_conflict_resolution,
+        groupCMimeEndMinutes: settings.group_c_mime_end_minutes,
+        arrivalRadiusMeters: settings.destination_arrival_radius_meters,
+      },
+    });
+  } catch {
+    res.status(503).json({ error: 'Could not read administrator settings.' });
+  }
+});
+
+app.post('/api/admin/settings', requireAdmin, async (req, res) => {
+  if (!hasSharedTrafficStore) {
+    res.status(503).json({ error: 'Connect the shared private database before saving administrator settings.' });
+    return;
+  }
+  const body = req.body ?? {};
+  const eventDate = body.eventDate === '' || body.eventDate === null ? null : body.eventDate;
+  const groupBConfirmed = body.groupBExplorationEndConfirmed;
+  const groupBMimeEnd = body.groupBMimeEndMinutes === '' || body.groupBMimeEndMinutes === null
+    ? null : Number(body.groupBMimeEndMinutes);
+  const groupCResolution = body.groupCMimeAndDispersalResolution === '' || body.groupCMimeAndDispersalResolution === null
+    ? null : body.groupCMimeAndDispersalResolution;
+  const groupCMimeEnd = body.groupCMimeEndMinutes === '' || body.groupCMimeEndMinutes === null
+    ? null : Number(body.groupCMimeEndMinutes);
+  const arrivalRadius = body.arrivalRadiusMeters === '' || body.arrivalRadiusMeters === null
+    ? null : Number(body.arrivalRadiusMeters);
+
+  const validDate = eventDate === null ||
+    (typeof eventDate === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(eventDate) &&
+      Number.isFinite(Date.parse(eventDate + 'T00:00:00Z')));
+  const validGroupBMime = groupBMimeEnd === null ||
+    (Number.isInteger(groupBMimeEnd) && groupBMimeEnd >= 730 && groupBMimeEnd <= 750);
+  const validGroupCResolution = groupCResolution === null ||
+    groupCResolution === 'mime-then-dispersal' || groupCResolution === 'dispersal-only';
+  const validGroupCMime = groupCMimeEnd === null ||
+    (Number.isInteger(groupCMimeEnd) && groupCMimeEnd >= 950 && groupCMimeEnd <= 960);
+  const validRadius = arrivalRadius === null ||
+    (Number.isFinite(arrivalRadius) && arrivalRadius >= 1 && arrivalRadius <= 100);
+
+  if (
+    !validDate ||
+    typeof groupBConfirmed !== 'boolean' ||
+    !validGroupBMime ||
+    !validGroupCResolution ||
+    !validGroupCMime ||
+    !validRadius ||
+    (groupCResolution === 'mime-then-dispersal' && groupCMimeEnd === null)
+  ) {
+    res.status(400).json({ error: 'One or more administrator settings are invalid or incomplete.' });
+    return;
+  }
+
+  const row = {
+    id: 1,
+    event_date: eventDate,
+    group_b_exploration_end_confirmed: groupBConfirmed,
+    group_b_mime_end_minutes: groupBMimeEnd,
+    group_c_conflict_resolution: groupCResolution,
+    group_c_mime_end_minutes: groupCMimeEnd,
+    destination_arrival_radius_meters: arrivalRadius,
+    updated_at: new Date().toISOString(),
+  };
+  try {
+    const response = await supabaseRequest('zephyr_admin_settings?on_conflict=id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+      body: JSON.stringify(row),
+    });
+    if (!response.ok) {
+      res.status(503).json({ error: 'Could not save administrator settings to the shared database.' });
+      return;
+    }
+    res.json({ saved: true, settings: row });
+  } catch {
+    res.status(503).json({ error: 'Could not contact shared administrator settings storage.' });
+  }
+});
+
+app.get('/api/admin/zone-settings', requireAdmin, async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!hasSharedTrafficStore) {
+    res.status(503).json({ error: 'A shared database is required to configure campus-zone capacity.' });
+    return;
+  }
+  try {
+    res.json({ settings: await readTrafficZoneSettings() });
+  } catch {
+    res.status(503).json({ error: 'Could not read traffic-zone settings.' });
+  }
+});
+
+app.post('/api/admin/zone-settings', requireAdmin, async (req, res) => {
+  if (!hasSharedTrafficStore) {
+    res.status(503).json({ error: 'Connect the shared private database before saving traffic-zone settings.' });
+    return;
+  }
+  if (!Array.isArray(req.body?.settings) || req.body.settings.length > SUPPORTED_TRAFFIC_ZONE_IDS.size) {
+    res.status(400).json({ error: 'A valid bounded traffic-zone settings list is required.' });
+    return;
+  }
+  const rows: TrafficZoneSetting[] = [];
+  for (const item of req.body.settings) {
+    const zoneId = typeof item?.zoneId === 'string' ? item.zoneId : '';
+    const capacity = item?.capacity === '' || item?.capacity === null ? null : Number(item?.capacity);
+    const moderate = Number(item?.moderateThresholdPercent ?? 60);
+    const high = Number(item?.highThresholdPercent ?? 85);
+    if (
+      !SUPPORTED_TRAFFIC_ZONE_IDS.has(zoneId) ||
+      (capacity !== null && (!Number.isInteger(capacity) || capacity < 1 || capacity > 100000)) ||
+      !Number.isFinite(moderate) || moderate < 1 || moderate >= 99 ||
+      !Number.isFinite(high) || high <= moderate || high > 100
+    ) {
+      res.status(400).json({ error: `Invalid capacity or thresholds for zone ${zoneId || '(unknown)'}.` });
+      return;
+    }
+    rows.push({
+      zone_id: zoneId,
+      capacity,
+      moderate_threshold_percent: moderate,
+      high_threshold_percent: high,
+      updated_at: new Date().toISOString(),
+    });
+  }
+  try {
+    const response = await supabaseRequest('campus_traffic_zone_settings?on_conflict=zone_id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(rows),
+    });
+    if (!response.ok) {
+      res.status(503).json({ error: 'Could not save traffic-zone settings.' });
+      return;
+    }
+    res.json({ saved: true, zonesUpdated: rows.length });
+  } catch {
+    res.status(503).json({ error: 'Could not contact shared traffic-zone storage.' });
+  }
 });
 
 app.post('/api/campus/transcribe', async (req, res) => {
