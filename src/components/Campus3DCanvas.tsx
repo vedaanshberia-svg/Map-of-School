@@ -1096,7 +1096,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
                 <span className="relative inline-flex items-center gap-1 rounded-full border-2 border-red-950 bg-red-600 px-2.5 py-0.5 text-[10px] font-black tracking-wide text-white shadow-[0_6px_22px_rgba(239,68,68,0.95)] ring-2 ring-rose-300 sm:px-3 sm:text-[11px] dark:border-red-950 dark:bg-red-500 dark:text-white dark:shadow-[0_0_24px_rgba(248,113,113,0.95)]">
                   <span className="pointer-events-none absolute -inset-1 animate-ping rounded-full bg-red-400/55" />
                   <LocateFixed className="relative h-3 w-3 shrink-0" />
-                  <span className="relative">{gpsProjection?.onCampus === false ? 'YOU · Outside school' : '{gpsProjection?.onCampus === false ? 'YOU · Outside school' : 'YOU · I am here'}'}</span>
+                  <span className="relative">{gpsProjection?.onCampus === false ? 'YOU · Outside school' : 'YOU · I am here'}</span>
                 </span>
                 <span className="h-0 w-0 border-x-[6px] border-t-[7px] border-x-transparent border-t-red-950" />
               </>
