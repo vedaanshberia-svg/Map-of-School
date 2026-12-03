@@ -1,11 +1,12 @@
 import {
   CAMPUS_PLACES,
+  CAMPUS_ZONES,
   latLngToLocal,
   type LocalPoint,
   WALK_EDGES,
   WALK_NODES,
 } from '../data/campusGeometry';
-import { isOnCampus, localDistance, projectPointOntoSegment } from './pathfinding';
+import { isOnCampus, isPointInsidePolygon, localDistance, projectPointOntoSegment } from './pathfinding';
 
 export type TrafficLevel = 'blue' | 'yellow' | 'red';
 export type TrafficGroupFilter = 'all' | 'A' | 'B' | 'C';
@@ -48,6 +49,17 @@ export interface CampusTrafficSnapshot {
     level: 'yellow' | 'red';
   }>;
   levelCounts: Record<TrafficLevel, number>;
+  zones: Array<{
+    zoneId: string;
+    zoneName: string;
+    visitorCount: number;
+    areaSquareMeters: number;
+    configuredCapacity: number | null;
+    occupancyPercentage: number | null;
+    trafficLevel: TrafficLevel;
+    classificationSource: 'relative-density';
+    updatedAt: number;
+  }>;
   updatedAt: number;
 }
 
@@ -93,6 +105,25 @@ const INDEXED_EDGES: IndexedWalkEdge[] = WALK_EDGES.filter(
 
 const TOTAL_WALKWAY_LENGTH = INDEXED_EDGES.reduce((sum, e) => sum + e.lengthMeters, 0) || 1;
 
+function polygonArea(points: LocalPoint[]): number {
+  let twiceArea = 0;
+  for (let i = 0; i < points.length; i++) {
+    const current = points[i];
+    const next = points[(i + 1) % points.length];
+    twiceArea += current.x * next.z - next.x * current.z;
+  }
+  return Math.abs(twiceArea) / 2;
+}
+
+const INDEXED_ZONES = CAMPUS_ZONES
+  .map((zone) => ({
+    id: zone.id,
+    name: zone.name,
+    polygon: zone.polygonLocal,
+    area: Math.max(1, polygonArea(zone.polygonLocal)),
+  }))
+  .sort((a, b) => a.area - b.area);
+
 /**
  * Classifies a walkway / campus area proportionally into 4 traffic colors:
  *   - 'blue':   Clear / low concentration
@@ -133,6 +164,7 @@ export function computeCampusTrafficDensity(
   for (const edge of INDEXED_EDGES) {
     counts.set(edge.edgeId, 0);
   }
+  const zoneCounts = new Map<string, number>(INDEXED_ZONES.map((zone) => [zone.id, 0]));
 
   let activeOnCampus = 0;
   let greenRouteCount = 0;
@@ -152,6 +184,10 @@ export function computeCampusTrafficDensity(
     if (!isOnCampus(localPt, 12)) continue;
 
     activeOnCampus += 1;
+    const containingZone = INDEXED_ZONES.find((zone) => isPointInsidePolygon(localPt, zone.polygon));
+    if (containingZone) {
+      zoneCounts.set(containingZone.id, (zoneCounts.get(containingZone.id) ?? 0) + 1);
+    }
     groupCounts[groupId] += 1;
     if (groupId === 'B') redRouteCount += 1;
     else if (groupId === 'C') blueRouteCount += 1;
@@ -177,6 +213,33 @@ export function computeCampusTrafficDensity(
     yellow: 0,
     red: 0,
   };
+
+  const totalZoneArea = INDEXED_ZONES.reduce((sum, zone) => sum + zone.area, 0) || 1;
+  const averageDevicesPerSquareMeter = activeOnCampus / totalZoneArea;
+  const zones = INDEXED_ZONES.map((zone) => {
+    const visitorCount = zoneCounts.get(zone.id) ?? 0;
+    const densityRatio = averageDevicesPerSquareMeter > 0
+      ? (visitorCount / zone.area) / averageDevicesPerSquareMeter
+      : 0;
+    const trafficLevel: TrafficLevel = visitorCount === 0
+      ? 'blue'
+      : densityRatio >= 2.5 && visitorCount >= 3
+        ? 'red'
+        : densityRatio >= 1.25 && visitorCount >= 2
+          ? 'yellow'
+          : 'blue';
+    return {
+      zoneId: zone.id,
+      zoneName: zone.name,
+      visitorCount,
+      areaSquareMeters: Number(zone.area.toFixed(1)),
+      configuredCapacity: null,
+      occupancyPercentage: null,
+      trafficLevel,
+      classificationSource: 'relative-density' as const,
+      updatedAt: now,
+    };
+  });
 
   const segments: EdgeTrafficSummary[] = INDEXED_EDGES.map((edge) => {
     const visitorCount = counts.get(edge.edgeId) ?? 0;
@@ -219,6 +282,7 @@ export function computeCampusTrafficDensity(
     segments,
     hotspots,
     levelCounts,
+    zones,
     updatedAt: now,
   };
 }
