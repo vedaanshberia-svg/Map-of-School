@@ -618,15 +618,19 @@ function CampusNavigatorApp() {
   const geofenceSamplesRef = useRef({ inside: false, enterCount: 0, exitCount: 0, lastTimestamp: 0 });
   const arrivalSamplesRef = useRef({ targetId: '', count: 0, lastTimestamp: 0 });
 
-  // Shared live clock and administrator-configured event settings.
+  // Shared live clock and periodically refreshed administrator event settings.
   useEffect(() => {
     const tick = () => setClockNow(Date.now());
     tick();
-    const timer = window.setInterval(tick, 1000);
-    void fetch('/api/config', { cache: 'no-store' })
-      .then((response) => response.ok ? response.json() : null)
-      .then((config) => {
-        if (!config) return;
+    const clockTimer = window.setInterval(tick, 1000);
+    let cancelled = false;
+
+    const refreshSettings = async () => {
+      try {
+        const response = await fetch('/api/config', { cache: 'no-store' });
+        if (!response.ok) return;
+        const config = await response.json();
+        if (cancelled) return;
         setZephyrSettings({
           eventDate: typeof config.zephyrEventDate === 'string' ? config.zephyrEventDate : null,
           groupBExplorationEndConfirmed: config.groupBExplorationEndConfirmed === true,
@@ -639,7 +643,8 @@ function CampusNavigatorApp() {
           groupCMimeEndMinutes: typeof config.groupCMimeEndMinutes === 'number' ? config.groupCMimeEndMinutes : null,
           arrivalRadiusMeters: typeof config.arrivalRadiusMeters === 'number' && config.arrivalRadiusMeters > 0 ? config.arrivalRadiusMeters : null,
         });
-        setAdminSettingsDraft({
+        setAdminSettingsDraft((previous) => ({
+          ...previous,
           eventDate: typeof config.zephyrEventDate === 'string' ? config.zephyrEventDate : '',
           groupBExplorationEndConfirmed: config.groupBExplorationEndConfirmed === true,
           groupBMimeEndTime: typeof config.groupBMimeEndMinutes === 'number'
@@ -653,10 +658,19 @@ function CampusNavigatorApp() {
             ? String(Math.floor(config.groupCMimeEndMinutes / 60)).padStart(2, '0') + ':' + String(config.groupCMimeEndMinutes % 60).padStart(2, '0')
             : '',
           arrivalRadiusMeters: typeof config.arrivalRadiusMeters === 'number' ? String(config.arrivalRadiusMeters) : '',
-        });
-      })
-      .catch(() => {});
-    return () => window.clearInterval(timer);
+        }));
+      } catch {
+        // Keep the last valid configuration during a short connectivity interruption.
+      }
+    };
+
+    void refreshSettings();
+    const settingsTimer = window.setInterval(() => void refreshSettings(), 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(clockTimer);
+      window.clearInterval(settingsTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -2078,11 +2092,13 @@ function CampusNavigatorApp() {
           )}
           <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-200 pt-2 text-[10px] dark:border-indigo-500/30">
             <span className="font-semibold text-slate-700 dark:text-indigo-100">
-              {gpsPosition
+              {gpsPosition && clockNow - gpsPosition.timestamp <= 8_000
                 ? `GPS ±${Math.round(gpsPosition.accuracy)} m`
-                : gpsStatus === 'denied'
-                  ? 'Location permission denied'
-                  : 'Waiting for device GPS'}
+                : gpsPosition
+                  ? 'GPS fix is stale · waiting for update'
+                  : gpsStatus === 'denied'
+                    ? 'Location permission denied'
+                    : 'Waiting for device GPS'}
             </span>
             <span className={gpsPosition && gpsPosition.source === 'gps' && gpsPosition.accuracy <= 3 ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'font-semibold text-amber-700 dark:text-amber-300'}>
               {gpsPosition && gpsPosition.source === 'gps' && gpsPosition.accuracy <= 3
