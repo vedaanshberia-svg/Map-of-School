@@ -224,6 +224,9 @@ export function useGeolocation(enabled = true): UseGeolocationReturn {
   useEffect(() => {
     if (!enabled) {
       clearExistingWatch();
+      setPosition(null);
+      setStatus('idle');
+      setErrorMessage(null);
       return;
     }
 
