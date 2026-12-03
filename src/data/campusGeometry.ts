@@ -325,7 +325,6 @@ export const WALK_EDGES: Array<[string, string]> = [
   ['s2', 's1'],
   ['s1', 'pitchSW'],
   ['pitchSW', 'pitchW'],
-  ['s1', 'fc'],
 ];
 
 // Food Stalls one-way flow: enter from side (Aent -> Ain), front dais (Ain -> puppetStage), exit from front (puppetStage -> Afront -> oldFrontAve)
