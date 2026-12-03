@@ -1050,6 +1050,9 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
           identifierList.map((anchor) => {
             if (!anchor.label) return null;
             const targetPlaceId = anchor.placeId ?? anchor.id;
+            const displayLabel = routeMode === 'red' && targetPlaceId === 'spot-simulation-pathway'
+              ? 'Group B Registration'
+              : anchor.label;
             const isSelected =
               selectedPlaceId === targetPlaceId ||
               Boolean(selectedPlaceIds?.includes(targetPlaceId));
@@ -1062,7 +1065,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
                 }}
                 onClick={() => onSelectPlace(targetPlaceId)}
                 style={{ opacity: 0, left: 0, top: 0 }}
-                aria-label={`Navigate to ${anchor.label}`}
+                aria-label={`Navigate to ${displayLabel}`}
                 className="group absolute flex cursor-pointer flex-col items-center"
               >
                 <span
@@ -1072,7 +1075,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
                   )}`}
                 >
                   {renderAccentIcon(anchor.accent)}
-                  <span>{anchor.label}</span>
+                  <span>{displayLabel}</span>
                 </span>
                 <span
                   className={`h-0 w-0 border-x-[5px] border-t-[6px] border-x-transparent sm:border-x-[8px] sm:border-t-[9px] ${getPointerStemColor(
