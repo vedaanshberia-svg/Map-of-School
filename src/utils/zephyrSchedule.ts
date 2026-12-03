@@ -42,6 +42,7 @@ export interface NavigationDecisionInput {
   eventDateIsToday: boolean;
   onCampus: boolean;
   registrationComplete: boolean;
+  arrivedAtTargetId?: string | null;
   completedPlaceIds?: readonly string[];
   groupBExplorationEndConfirmed?: boolean;
   groupBMimeEndMinutes?: number | null;
@@ -85,6 +86,7 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
     eventDateIsToday,
     onCampus,
     registrationComplete,
+    arrivedAtTargetId = null,
     completedPlaceIds = [],
     groupBExplorationEndConfirmed = ZEPHYR_SCHEDULE_NOTES.groupBExplorationEnd.confirmed,
     groupBMimeEndMinutes = null,
@@ -160,12 +162,16 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
 
   if (groupId === 'A') {
     if (nowMinutes >= minute(9, 25) && nowMinutes < minute(9, 40)) {
-      return decision('going-to-show', 'spot-ensemble', 'Mime Show', 'Proceed to Mime Show', 'The Mime Show begins at 9:30 AM. On arrival, remain at the show until its scheduled end at 9:40 AM.', true);
+      const showStarted = nowMinutes >= minute(9, 30);
+      const phase = showStarted && arrivedAtTargetId === 'spot-ensemble' ? 'at-show' : 'going-to-show';
+      return decision(phase, 'spot-ensemble', 'Mime Show', showStarted ? 'Mime Show in progress' : 'Proceed to Mime Show', 'The Mime Show begins at 9:30 AM. On arrival, remain at the show until its scheduled end at 9:40 AM.', true);
     }
     const exploreNow = explore(minute(9, 40), minute(11, 10));
     if (exploreNow) return exploreNow;
     if (nowMinutes >= minute(11, 15) && nowMinutes < minute(12, 0)) {
-      return decision('going-to-show', 'spot-stageshow', 'Stage Show · Auditorium', 'Proceed to Stage Show', 'The Stage Show begins at 11:20 AM. Reaching the auditorium does not end the show; remain there until 12:00 PM.', true);
+      const showStarted = nowMinutes >= minute(11, 20);
+      const phase = showStarted && arrivedAtTargetId === 'spot-stageshow' ? 'at-show' : 'going-to-show';
+      return decision(phase, 'spot-stageshow', 'Stage Show · Auditorium', showStarted ? 'Stage Show in progress' : 'Proceed to Stage Show', 'The Stage Show begins at 11:20 AM. Reaching the auditorium does not end the show; remain there until 12:00 PM.', true);
     }
     if (nowMinutes >= minute(9, 40) && nowMinutes < minute(11, 15)) {
       return decision('waiting-for-next-event', null, null, 'Await the next event', 'The exploration window has closed. Stage Show navigation activates at 11:15 AM.');
@@ -181,7 +187,9 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
 
   if (groupId === 'B') {
     if (nowMinutes >= minute(9, 40) && nowMinutes < minute(10, 30)) {
-      return decision('going-to-show', 'spot-stageshow', 'Stage Show · Auditorium', 'Proceed to Stage Show', 'The Stage Show begins at 9:45 AM. Stay at the auditorium until 10:30 AM.', true);
+      const showStarted = nowMinutes >= minute(9, 45);
+      const phase = showStarted && arrivedAtTargetId === 'spot-stageshow' ? 'at-show' : 'going-to-show';
+      return decision(phase, 'spot-stageshow', 'Stage Show · Auditorium', showStarted ? 'Stage Show in progress' : 'Proceed to Stage Show', 'The Stage Show begins at 9:45 AM. Stay at the auditorium until 10:30 AM.', true);
     }
     const exploreNow = explore(minute(10, 30), minute(12, 0));
     if (exploreNow) return exploreNow;
@@ -199,7 +207,8 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
         return decision('schedule-review-required', null, null, 'Invalid Group B show end time', 'The configured Mime Show end time must be between 12:10 PM and 12:30 PM. Dispersal navigation is blocked.', false, -1, true);
       }
       if (nowMinutes < groupBMimeEndMinutes) {
-        return decision('at-show', 'spot-ensemble', 'Mime Show', 'Mime Show in progress', 'Remain at the Mime Show until the administrator-configured end time.', true);
+        const phase = nowMinutes >= minute(12, 10) && arrivedAtTargetId === 'spot-ensemble' ? 'at-show' : 'going-to-show';
+        return decision(phase, 'spot-ensemble', 'Mime Show', nowMinutes >= minute(12, 10) ? 'Mime Show in progress' : 'Proceed to Mime Show', 'Remain at the Mime Show until the administrator-configured end time.', true);
       }
       return decision('dispersal', 'spot-parking', 'Dispersal Area / Main Gate', 'Proceed to dispersal', 'The configured Mime Show end time has passed. Follow the campus route to dispersal.', true);
     }
@@ -227,13 +236,15 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
         if (nowMinutes < minute(15, 50)) {
           return decision('going-to-show', 'spot-ensemble', 'Mime Show', 'Proceed to Mime Show', 'The Mime Show is scheduled for 3:50 PM. Its ending time is not configured; automatic dispersal will remain blocked.', true);
         }
-        return decision('at-show', 'spot-ensemble', 'Mime Show', 'Mime Show · end time needs confirmation', 'Remain at the Mime Show. The administrator must configure its end time before automatic dispersal can begin.', true, -1, true);
+        const phase = arrivedAtTargetId === 'spot-ensemble' ? 'at-show' : 'going-to-show';
+        return decision(phase, 'spot-ensemble', 'Mime Show', 'Mime Show · end time needs confirmation', 'Remain at the Mime Show. The administrator must configure its end time before automatic dispersal can begin.', true, -1, true);
       }
       if (groupCMimeEndMinutes < minute(15, 50) || groupCMimeEndMinutes > minute(16, 0)) {
         return decision('schedule-review-required', null, null, 'Invalid Group C show end time', 'The Group C Mime Show end time must be between 3:50 PM and 4:00 PM. Dispersal navigation is blocked.', false, -1, true);
       }
       if (nowMinutes < groupCMimeEndMinutes) {
-        return decision('at-show', 'spot-ensemble', 'Mime Show', 'Mime Show in progress', 'Remain at the Mime Show until its administrator-configured end time.', true);
+        const phase = nowMinutes >= minute(15, 50) && arrivedAtTargetId === 'spot-ensemble' ? 'at-show' : 'going-to-show';
+        return decision(phase, 'spot-ensemble', 'Mime Show', nowMinutes >= minute(15, 50) ? 'Mime Show in progress' : 'Proceed to Mime Show', 'Remain at the Mime Show until its administrator-configured end time.', true);
       }
       if (nowMinutes < minute(16, 0)) {
         return decision('dispersal', 'spot-parking', 'Dispersal Area / Main Gate', 'Proceed to dispersal', 'The configured Mime Show end time has passed. Follow the campus route to dispersal.', true);
