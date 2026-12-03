@@ -550,7 +550,7 @@ function CampusNavigatorApp() {
 
   // User View Only: send live anonymous GPS heartbeat when on campus
   useEffect(() => {
-    if (activePage !== 'user' || !gpsPosition || !gpsProjection?.onCampus) return;
+    if (activePage !== 'user' || !gpsPosition || !geofenceInside || gpsPosition.source !== 'gps' || gpsPosition.accuracy > 30 || Date.now() - gpsPosition.timestamp > 8_000) return;
     let cancelled = false;
     const sendPing = () => {
       if (cancelled) return;
@@ -562,6 +562,8 @@ function CampusNavigatorApp() {
           lat: gpsPosition.lat,
           lng: gpsPosition.lng,
           accuracy: gpsPosition.accuracy,
+          groupId: activeGroupId,
+          locationTimestamp: gpsPosition.timestamp,
         }),
       }).catch(() => {});
     };
@@ -571,38 +573,60 @@ function CampusNavigatorApp() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [activePage, gpsPosition, gpsProjection, telemetrySessionId]);
+  }, [activePage, gpsPosition, geofenceInside, activeGroupId, telemetrySessionId]);
 
-  // Admin View Only: poll proportional walkway crowd density
+  // Admin-only session check. No traffic data is requested until the cookie is verified.
   useEffect(() => {
-    if (activePage !== 'admin') return;
+    if (activePage !== 'admin') {
+      setAdminTraffic(null);
+      return;
+    }
+    let cancelled = false;
+    void fetch('/api/admin/session', { cache: 'no-store' })
+      .then(async (response) => ({ response, data: await response.json().catch(() => ({})) }))
+      .then(({ response, data }) => {
+        if (cancelled) return;
+        setAdminAuthConfigured(data.configured === true);
+        setAdminAuthorized(response.ok && data.authenticated === true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAdminAuthConfigured(false);
+          setAdminAuthorized(false);
+        }
+      });
+    return () => { cancelled = true; };
+  }, [activePage]);
+
+  // Admin traffic poll is protected and group-filtered at the server.
+  useEffect(() => {
+    if (activePage !== 'admin' || adminAuthorized !== true) return;
     let cancelled = false;
     const fetchAdminData = async () => {
       try {
-        const trafficResp = await fetch('/api/admin/traffic', { cache: 'no-store' });
+        const trafficResp = await fetch(`/api/admin/traffic?group=${adminGroupFilter}`, { cache: 'no-store' });
         if (cancelled) return;
+        if (trafficResp.status === 401) {
+          setAdminAuthorized(false);
+          return;
+        }
         if (trafficResp.ok) {
           const data = (await trafficResp.json()) as CampusTrafficSnapshot;
           if (!cancelled) setAdminTraffic(data);
         }
       } catch {
-        // ignore
+        // The previous aggregate snapshot remains visible during a brief connection loss.
       }
     };
     void fetchAdminData();
-    const timer = window.setInterval(() => {
-      void fetchAdminData();
-    }, 3000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [activePage]);
+    const timer = window.setInterval(() => { void fetchAdminData(); }, 3000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [activePage, adminAuthorized, adminGroupFilter]);
 
   useEffect(() => {
-    if (activePage !== 'user' || !gpsProjection) return;
+    if (activePage !== 'user') return;
     const prev = prevOnCampusRef.current;
-    const curr = gpsProjection.onCampus;
+    const curr = geofenceInside;
     let headlineToSpeak: string | null = null;
     if (prev === null) {
       setGeofenceEvent(curr ? 'entered' : 'none');
@@ -620,9 +644,14 @@ function CampusNavigatorApp() {
       lastSpokenHeadlineRef.current = headlineToSpeak;
       speakText(headlineToSpeak);
     }
-  }, [activePage, gpsProjection]);
+  }, [activePage, geofenceInside]);
 
-  const selectedPlaceId = manualSelectedPlaceId;
+  const heldAtScheduledDestination = Boolean(
+    scheduleDecision.holdAfterArrival && arrivalHoldTargetId === scheduleDecision.targetPlaceId,
+  );
+  const selectedPlaceId = scheduleDecision.targetPlaceId
+    ? (heldAtScheduledDestination ? null : scheduleDecision.targetPlaceId)
+    : manualSelectedPlaceId;
 
   const selectedPlace: CampusPlace | null = useMemo(() => {
     if (!selectedPlaceId) return null;
@@ -636,7 +665,7 @@ function CampusNavigatorApp() {
     if (gpsProjection?.onCampus) {
       return 'Current Position · Inside Campus';
     }
-    return 'Current Position · Wet Garden East';
+    return 'Current Position · Waiting for a real GPS fix';
   }, [gpsProjection, userCampusContext]);
 
   const activeRoute = useMemo(() => {
