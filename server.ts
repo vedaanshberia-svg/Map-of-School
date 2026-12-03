@@ -41,7 +41,7 @@ function hasAdminSession(req: express.Request): boolean {
   if (!match || !process.env.ADMIN_SESSION_SECRET) return false;
   const raw = decodeURIComponent(match.slice(ADMIN_SESSION_COOKIE.length + 1));
   const [expiresAt, signature] = raw.split('.');
-  if (!expiresAt || !signature || !/^\\d+$/.test(expiresAt) || Number(expiresAt) <= Date.now()) return false;
+  if (!expiresAt || !signature || !/^\d+$/.test(expiresAt) || Number(expiresAt) <= Date.now()) return false;
   return safeStringEqual(signature, signAdminExpiry(expiresAt));
 }
 
@@ -93,6 +93,7 @@ app.post('/api/telemetry/ping', (req, res) => {
     lat?: unknown;
     lng?: unknown;
     accuracy?: unknown;
+    groupId?: unknown;
     samples?: unknown;
   };
 
@@ -100,7 +101,7 @@ app.post('/api/telemetry/ping', (req, res) => {
     const batch = body.samples.slice(0, 12_000);
     for (const item of batch) {
       if (!item || typeof item !== 'object') continue;
-      const rec = item as { sessionId?: unknown; lat?: unknown; lng?: unknown; accuracy?: unknown };
+      const rec = item as { sessionId?: unknown; lat?: unknown; lng?: unknown; accuracy?: unknown; groupId?: unknown };
       if (
         typeof rec.sessionId === 'string' &&
         rec.sessionId.trim().length > 0 &&
@@ -108,12 +109,14 @@ app.post('/api/telemetry/ping', (req, res) => {
         typeof rec.lat === 'number' &&
         Number.isFinite(rec.lat) &&
         typeof rec.lng === 'number' &&
-        Number.isFinite(rec.lng)
+        Number.isFinite(rec.lng) &&
+        (rec.groupId === 'A' || rec.groupId === 'B' || rec.groupId === 'C')
       ) {
         activeVisitors.set(rec.sessionId.trim(), {
           sessionId: rec.sessionId.trim(),
           lat: rec.lat,
           lng: rec.lng,
+          groupId: rec.groupId as 'A' | 'B' | 'C',
           accuracy:
             typeof rec.accuracy === 'number' && Number.isFinite(rec.accuracy)
               ? rec.accuracy
@@ -132,6 +135,7 @@ app.post('/api/telemetry/ping', (req, res) => {
   const lat = body?.lat;
   const lng = body?.lng;
   const accuracy = body?.accuracy;
+  const groupId = body?.groupId;
 
   if (
     !sessionId ||
@@ -139,7 +143,8 @@ app.post('/api/telemetry/ping', (req, res) => {
     typeof lat !== 'number' ||
     !Number.isFinite(lat) ||
     typeof lng !== 'number' ||
-    !Number.isFinite(lng)
+    !Number.isFinite(lng) ||
+    (groupId !== 'A' && groupId !== 'B' && groupId !== 'C')
   ) {
     res.status(400).json({ error: 'Valid sessionId, lat, and lng are required.' });
     return;
@@ -149,6 +154,7 @@ app.post('/api/telemetry/ping', (req, res) => {
     sessionId,
     lat,
     lng,
+    groupId: groupId as 'A' | 'B' | 'C',
     accuracy: typeof accuracy === 'number' && Number.isFinite(accuracy) ? accuracy : undefined,
     updatedAt: now,
   });
