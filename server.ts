@@ -37,6 +37,129 @@ function parseClockMinutes(value: string | undefined): number | null {
 }
 
 const activeVisitors = new Map<string, VisitorTelemetrySample>();
+
+interface SharedTrafficRow {
+  session_id: string;
+  group_id: 'A' | 'B' | 'C';
+  lat: number;
+  lng: number;
+  accuracy: number;
+  location_timestamp: string;
+  updated_at: string;
+}
+
+function getSupabaseConfig(): { url: string; key: string } | null {
+  const url = process.env.SUPABASE_URL?.replace(/\\/$/, '');
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && process.env.NODE_ENV === 'production') return null;
+    return { url: parsed.origin, key };
+  } catch {
+    return null;
+  }
+}
+
+const hasSharedTrafficStore = Boolean(getSupabaseConfig());
+
+async function supabaseRequest(
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const config = getSupabaseConfig();
+  if (!config) throw new Error('Shared traffic storage is not configured.');
+  return fetch(`${config.url}/rest/v1/${path}`, {
+    ...init,
+    headers: {
+      apikey: config.key,
+      Authorization: `Bearer ${config.key}`,
+      'Content-Type': 'application/json',
+      ...init.headers,
+    },
+  });
+}
+
+async function saveTrafficSamples(samples: VisitorTelemetrySample[]): Promise<void> {
+  if (samples.length === 0) return;
+  const nowIso = new Date().toISOString();
+  if (!hasSharedTrafficStore) {
+    for (const sample of samples) activeVisitors.set(sample.sessionId, sample);
+    return;
+  }
+  const rows: SharedTrafficRow[] = samples.map((sample) => ({
+    session_id: sample.sessionId,
+    group_id: sample.groupId ?? 'A',
+    lat: sample.lat,
+    lng: sample.lng,
+    accuracy: sample.accuracy ?? 999,
+    location_timestamp: new Date(sample.updatedAt).toISOString(),
+    updated_at: nowIso,
+  }));
+  const response = await supabaseRequest('campus_traffic_sessions?on_conflict=session_id', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify(rows),
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(`Shared traffic storage write failed (${response.status}): ${detail.slice(0, 300)}`);
+  }
+}
+
+async function removeTrafficSession(sessionId: string): Promise<void> {
+  activeVisitors.delete(sessionId);
+  if (!hasSharedTrafficStore) return;
+  const response = await supabaseRequest(`campus_traffic_sessions?session_id=eq.${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+    headers: { Prefer: 'return=minimal' },
+  });
+  if (!response.ok) throw new Error(`Shared traffic storage delete failed (${response.status}).`);
+}
+
+async function readSharedTrafficSamples(now: number): Promise<VisitorTelemetrySample[]> {
+  const cutoff = new Date(now - VISITOR_TTL_MS).toISOString();
+  const response = await supabaseRequest(
+    `campus_traffic_sessions?select=session_id,group_id,lat,lng,accuracy,location_timestamp,updated_at&updated_at=gte.${encodeURIComponent(cutoff)}`,
+    { method: 'GET', headers: { 'Cache-Control': 'no-store' } },
+  );
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(`Shared traffic storage read failed (${response.status}): ${detail.slice(0, 300)}`);
+  }
+  const rows = (await response.json()) as SharedTrafficRow[];
+  return rows.flatMap((row) => {
+    const updatedAt = new Date(row.updated_at).getTime();
+    const locationTimestamp = new Date(row.location_timestamp).getTime();
+    if (
+      !row.session_id ||
+      (row.group_id !== 'A' && row.group_id !== 'B' && row.group_id !== 'C') ||
+      !Number.isFinite(row.lat) || Math.abs(row.lat) > 90 ||
+      !Number.isFinite(row.lng) || Math.abs(row.lng) > 180 ||
+      !Number.isFinite(row.accuracy) || row.accuracy <= 0 || row.accuracy > 30 ||
+      !Number.isFinite(updatedAt) || now - updatedAt > VISITOR_TTL_MS ||
+      !Number.isFinite(locationTimestamp) || Math.abs(now - locationTimestamp) > 15_000
+    ) return [];
+    return [{
+      sessionId: row.session_id,
+      groupId: row.group_id,
+      lat: row.lat,
+      lng: row.lng,
+      accuracy: row.accuracy,
+      updatedAt,
+    }];
+  });
+}
+
+async function pruneSharedTrafficSamples(now: number): Promise<void> {
+  const cutoff = new Date(now - VISITOR_TTL_MS).toISOString();
+  const response = await supabaseRequest(
+    `campus_traffic_sessions?updated_at=lt.${encodeURIComponent(cutoff)}`,
+    { method: 'DELETE', headers: { Prefer: 'return=minimal' } },
+  );
+  if (!response.ok) throw new Error(`Shared traffic storage cleanup failed (${response.status}).`);
+}
+
 const ADMIN_SESSION_COOKIE = 'zephyr_admin_session';
 const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 
@@ -102,18 +225,22 @@ function getTrafficSnapshot(): CampusTrafficSnapshot {
 const app = express();
 app.use(express.json({ limit: '12mb' }));
 
-app.post('/api/telemetry/leave', (req, res) => {
+app.post('/api/telemetry/leave', async (req, res) => {
   const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
   if (!sessionId || sessionId.length > 96) {
     res.status(400).json({ error: 'A valid anonymous sessionId is required.' });
     return;
   }
-  activeVisitors.delete(sessionId);
-  cachedTrafficSnapshot = null;
-  res.json({ ok: true });
+  try {
+    await removeTrafficSession(sessionId);
+    cachedTrafficSnapshot = null;
+    res.json({ ok: true });
+  } catch {
+    res.status(503).json({ error: 'Could not remove the location session from shared traffic storage.' });
+  }
 });
 
-app.post('/api/telemetry/ping', (req, res) => {
+app.post('/api/telemetry/ping', async (req, res) => {
   const now = Date.now();
   const body = req.body as {
     sessionId?: unknown;
@@ -127,6 +254,7 @@ app.post('/api/telemetry/ping', (req, res) => {
 
   if (Array.isArray(body?.samples)) {
     const batch = body.samples.slice(0, 12_000);
+    const accepted: VisitorTelemetrySample[] = [];
     for (const item of batch) {
       if (!item || typeof item !== 'object') continue;
       const rec = item as { sessionId?: unknown; lat?: unknown; lng?: unknown; accuracy?: unknown; groupId?: unknown; locationTimestamp?: unknown };
@@ -143,22 +271,25 @@ app.post('/api/telemetry/ping', (req, res) => {
         typeof rec.locationTimestamp === 'number' && Number.isFinite(rec.locationTimestamp) && Math.abs(now - rec.locationTimestamp) <= 15_000 &&
         (rec.groupId === 'A' || rec.groupId === 'B' || rec.groupId === 'C')
       ) {
-        activeVisitors.set(rec.sessionId.trim(), {
+        accepted.push({
           sessionId: rec.sessionId.trim(),
           lat: rec.lat,
           lng: rec.lng,
           groupId: rec.groupId as 'A' | 'B' | 'C',
-          accuracy:
-            typeof rec.accuracy === 'number' && Number.isFinite(rec.accuracy)
-              ? rec.accuracy
-              : undefined,
+          accuracy: rec.accuracy,
           updatedAt: now,
         });
       }
     }
+    try {
+      await saveTrafficSamples(accepted);
+    } catch {
+      res.status(503).json({ error: 'Shared traffic storage is unavailable; the location update was not recorded.' });
+      return;
+    }
     cachedTrafficSnapshot = null;
     pruneStaleVisitors(now);
-    res.json({ ok: true, activeVisitorsCount: activeVisitors.size });
+    res.json({ ok: true, accepted: accepted.length, storage: hasSharedTrafficStore ? 'shared' : 'single-process' });
     return;
   }
 
@@ -185,19 +316,22 @@ app.post('/api/telemetry/ping', (req, res) => {
     return;
   }
 
-  activeVisitors.set(sessionId, {
-    sessionId,
-    lat,
-    lng,
-    groupId: groupId as 'A' | 'B' | 'C',
-    accuracy: typeof accuracy === 'number' && Number.isFinite(accuracy) ? accuracy : undefined,
-    updatedAt: now,
-  });
-  cachedTrafficSnapshot = null;
-  if (activeVisitors.size % 200 === 0) {
-    pruneStaleVisitors(now);
+  try {
+    await saveTrafficSamples([{
+      sessionId,
+      lat,
+      lng,
+      groupId: groupId as 'A' | 'B' | 'C',
+      accuracy,
+      updatedAt: now,
+    }]);
+  } catch {
+    res.status(503).json({ error: 'Shared traffic storage is unavailable; the location update was not recorded.' });
+    return;
   }
-  res.json({ ok: true, activeVisitorsCount: activeVisitors.size });
+  cachedTrafficSnapshot = null;
+  if (!hasSharedTrafficStore && activeVisitors.size % 200 === 0) pruneStaleVisitors(now);
+  res.json({ ok: true, storage: hasSharedTrafficStore ? 'shared' : 'single-process' });
 });
 
 app.get('/api/admin/session', (req, res) => {
@@ -233,11 +367,23 @@ app.post('/api/admin/logout', (_req, res) => {
   res.json({ authenticated: false });
 });
 
-app.get('/api/admin/traffic', requireAdmin, (req, res) => {
+app.get('/api/admin/traffic', requireAdmin, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const rawFilter = typeof req.query.group === 'string' ? req.query.group : 'all';
   const groupFilter = rawFilter === 'A' || rawFilter === 'B' || rawFilter === 'C' ? rawFilter : 'all';
-  res.json(computeCampusTrafficDensity(Array.from(activeVisitors.values()), Date.now(), VISITOR_TTL_MS, groupFilter));
+  const now = Date.now();
+  try {
+    const samples = hasSharedTrafficStore
+      ? await readSharedTrafficSamples(now)
+      : (pruneStaleVisitors(now), Array.from(activeVisitors.values()));
+    if (hasSharedTrafficStore) await pruneSharedTrafficSamples(now);
+    res.json({
+      ...computeCampusTrafficDensity(samples, now, VISITOR_TTL_MS, groupFilter),
+      storageMode: hasSharedTrafficStore ? 'shared-database' : 'single-process-memory',
+    });
+  } catch {
+    res.status(503).json({ error: 'The traffic data store is temporarily unavailable. The dashboard is not showing stale or partial totals.' });
+  }
 });
 
 app.get('/api/config', (_req, res) => {
@@ -257,6 +403,7 @@ app.get('/api/config', (_req, res) => {
     groupBMimeEndMinutes: parseClockMinutes(process.env.ZEPHYR_GROUP_B_MIME_END),
     groupCMimeEndMinutes: parseClockMinutes(process.env.ZEPHYR_GROUP_C_MIME_END),
     arrivalRadiusMeters: parsePositiveMeters(process.env.ZEPHYR_DESTINATION_ARRIVAL_RADIUS_METERS),
+    hasSharedTrafficStore,
   });
 });
 
