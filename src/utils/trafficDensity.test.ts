@@ -92,7 +92,7 @@ test('classifySegmentTraffic enforces exactly three traffic levels with area-rel
 
 test('group filters produce isolated anonymous counts and zone classifications', () => {
   const now = 1_700_000_000_000;
-  const point = WALK_NODES.gate.latLng;
+  const point = WALK_NODES.yogaRightMid.latLng;
   const samples: VisitorTelemetrySample[] = [
     { sessionId: 'a1', groupId: 'A', lat: point.lat, lng: point.lng, accuracy: 2, updatedAt: now },
     { sessionId: 'b1', groupId: 'B', lat: point.lat, lng: point.lng, accuracy: 2, updatedAt: now },
@@ -127,4 +127,17 @@ test('stale or off-campus samples are excluded from active traffic counts', () =
   assert.equal(snapshot.levelCounts.red, 0);
   assert.equal(snapshot.levelCounts.yellow, 0);
   assert.ok(snapshot.segments.every((s) => s.level === 'blue'));
+});
+
+test('deterministic traffic classification stress: 1,000 density inputs use only blue, yellow and red', () => {
+  const allowed = new Set(['blue', 'yellow', 'red']);
+  for (let i = 0; i < 1000; i++) {
+    const total = 20 + i * 11;
+    const visitors = (i * 37) % (total + 1);
+    const segmentLength = 1 + (i % 55);
+    const first = classifySegmentTraffic(visitors, total, segmentLength);
+    const second = classifySegmentTraffic(visitors, total, segmentLength);
+    assert.ok(allowed.has(first));
+    assert.equal(first, second, 'classification must be deterministic');
+  }
 });
