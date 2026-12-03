@@ -4014,7 +4014,7 @@ export function buildCampusWorld(
   scene.add(trafficZoneGroup);
   let dynamicTrafficZoneDisposables: Array<{ dispose: () => void }> = [];
 
-  const trafficLevelMats: Record<'blue' | 'yellow' | 'brown' | 'red', THREE.MeshStandardMaterial> = {
+  const trafficLevelMats: Record<'blue' | 'yellow' | 'red', THREE.MeshStandardMaterial> = {
     blue: trackMat(
       new THREE.MeshStandardMaterial({
         color: '#0284c7',
@@ -4039,18 +4039,6 @@ export function buildCampusWorld(
         polygonOffsetUnits: -4,
       }),
     ),
-    brown: trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#7c2d12',
-        emissive: new THREE.Color('#9a3412'),
-        emissiveIntensity: 1.45,
-        roughness: 0.28,
-        toneMapped: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -4,
-        polygonOffsetUnits: -4,
-      }),
-    ),
     red: trackMat(
       new THREE.MeshStandardMaterial({
         color: '#dc2626',
@@ -4065,7 +4053,7 @@ export function buildCampusWorld(
     ),
   };
 
-  const trafficAreaMats: Record<'blue' | 'yellow' | 'brown' | 'red', THREE.MeshBasicMaterial> = {
+  const trafficAreaMats: Record<'blue' | 'yellow' | 'red', THREE.MeshBasicMaterial> = {
     blue: trackMat(
       new THREE.MeshBasicMaterial({
         color: '#38bdf8',
@@ -4079,14 +4067,6 @@ export function buildCampusWorld(
         color: '#fde047',
         transparent: true,
         opacity: 0.6,
-        depthWrite: false,
-      }),
-    ),
-    brown: trackMat(
-      new THREE.MeshBasicMaterial({
-        color: '#9a3412',
-        transparent: true,
-        opacity: 0.72,
         depthWrite: false,
       }),
     ),
@@ -4128,30 +4108,9 @@ export function buildCampusWorld(
       const yB = getRouteSurfaceY(seg.to.x, seg.to.z);
       const dy = yB - yA;
       const len3d = Math.hypot(dx, dy, dz);
-      const yOffset =
-        seg.level === 'red'
-          ? 0.4
-          : seg.level === 'brown'
-            ? 0.37
-            : seg.level === 'yellow'
-              ? 0.33
-              : 0.26;
-      const lineWidth =
-        seg.level === 'red'
-          ? 3.1
-          : seg.level === 'brown'
-            ? 2.8
-            : seg.level === 'yellow'
-              ? 2.4
-              : 2.0;
-      const areaWidth =
-        seg.level === 'red'
-          ? 9.2
-          : seg.level === 'brown'
-            ? 8.2
-            : seg.level === 'yellow'
-              ? 7.2
-              : 5.0;
+      const yOffset = seg.level === 'red' ? 0.4 : seg.level === 'yellow' ? 0.33 : 0.26;
+      const lineWidth = seg.level === 'red' ? 3.1 : seg.level === 'yellow' ? 2.4 : 2.0;
+      const areaWidth = seg.level === 'red' ? 9.2 : seg.level === 'yellow' ? 7.2 : 5.0;
 
       dirVec.set(dx, dy, dz).normalize();
       const quat = new THREE.Quaternion().setFromUnitVectors(xAxis, dirVec);
