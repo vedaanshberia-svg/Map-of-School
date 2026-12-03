@@ -231,7 +231,8 @@ function CampusNavigatorApp() {
     groupBMimeEndMinutes: number | null;
     groupCMimeAndDispersalResolution: 'mime-then-dispersal' | 'dispersal-only' | null;
     groupCMimeEndMinutes: number | null;
-  }>({ eventDate: null, groupBExplorationEndConfirmed: false, groupBMimeEndMinutes: null, groupCMimeAndDispersalResolution: null, groupCMimeEndMinutes: null });
+    arrivalRadiusMeters: number | null;
+  }>({ eventDate: null, groupBExplorationEndConfirmed: false, groupBMimeEndMinutes: null, groupCMimeAndDispersalResolution: null, groupCMimeEndMinutes: null, arrivalRadiusMeters: null });
   const [geofenceInside, setGeofenceInside] = useState(false);
   const [registrationComplete, setRegistrationComplete] = useState(false);
   const [completedPlaceIds, setCompletedPlaceIds] = useState<string[]>([]);
@@ -498,6 +499,7 @@ function CampusNavigatorApp() {
               ? config.groupCMimeAndDispersalResolution
               : null,
           groupCMimeEndMinutes: typeof config.groupCMimeEndMinutes === 'number' ? config.groupCMimeEndMinutes : null,
+          arrivalRadiusMeters: typeof config.arrivalRadiusMeters === 'number' && config.arrivalRadiusMeters > 0 ? config.arrivalRadiusMeters : null,
         });
       })
       .catch(() => {});
@@ -623,7 +625,10 @@ function CampusNavigatorApp() {
     const nearestDistance = Math.min(...candidates.map((point) =>
       Math.hypot(arrivalPoint.x - point.x, arrivalPoint.z - point.z),
     ));
-    if (nearestDistance <= DEFAULT_ARRIVAL_REQUIREMENTS.destinationRadiusMeters) {
+    if (
+      zephyrSettings.arrivalRadiusMeters !== null &&
+      nearestDistance <= zephyrSettings.arrivalRadiusMeters
+    ) {
       tracker.count += 1;
     } else {
       tracker.count = 0;
@@ -640,7 +645,7 @@ function CampusNavigatorApp() {
     } else if (scheduleDecision.holdAfterArrival) {
       setArrivalHoldTargetId(targetId);
     }
-  }, [scheduleDecision, gpsPosition, gpsProjection, geofenceInside]);
+  }, [scheduleDecision, gpsPosition, gpsProjection, geofenceInside, zephyrSettings.arrivalRadiusMeters]);
 
   useEffect(() => {
     if (!geofenceInside) {
@@ -1827,6 +1832,11 @@ function CampusNavigatorApp() {
                 : 'Arrival requires GPS accuracy ≤3 m'}
             </span>
           </div>
+          {zephyrSettings.arrivalRadiusMeters === null && (
+            <p className="mt-1 rounded-md bg-amber-50 px-2 py-1.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
+              Automatic arrival is paused until the administrator configures a destination radius in metres.
+            </p>
+          )}
           {scheduleDecision.scheduleBlocked && (
             <p className="mt-1 rounded-md bg-amber-50 px-2 py-1.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">Administrator confirmation is required before the next automatic transition.</p>
           )}
