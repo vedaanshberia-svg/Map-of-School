@@ -92,7 +92,12 @@ test('show arrival is independent from show start and never advances the event s
 test('Group B stage and exploration transitions are exact, and noon typo blocks automatic handoff', () => {
   const stage = resolveZephyrNavigation({ ...base, groupId: 'B', nowMinutes: 580 });
   assert.equal(stage.targetPlaceId, 'spot-stageshow');
-  const explore = resolveZephyrNavigation({ ...base, groupId: 'B', nowMinutes: 630 });
+  const unconfirmedExplore = resolveZephyrNavigation({ ...base, groupId: 'B', nowMinutes: 630 });
+  assert.equal(unconfirmedExplore.phase, 'schedule-review-required');
+  assert.equal(unconfirmedExplore.targetPlaceId, null);
+  const explore = resolveZephyrNavigation({
+    ...base, groupId: 'B', nowMinutes: 630, groupBExplorationEndConfirmed: true,
+  });
   assert.equal(explore.targetPlaceId, 'spot-live-music');
   const blocked = resolveZephyrNavigation({ ...base, groupId: 'B', nowMinutes: 720 });
   assert.equal(blocked.phase, 'schedule-review-required');
