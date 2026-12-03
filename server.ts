@@ -20,6 +20,12 @@ const CAMPUS_LAT = 26.1041419;
 const CAMPUS_LNG = 91.7183572;
 const VISITOR_TTL_MS = 20_000;
 
+function parsePositiveMeters(value: string | undefined): number | null {
+  if (!value) return null;
+  const parsed = Number(value.trim());
+  return Number.isFinite(parsed) && parsed > 0 && parsed <= 100 ? parsed : null;
+}
+
 function parseClockMinutes(value: string | undefined): number | null {
   if (!value) return null;
   const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
@@ -250,6 +256,7 @@ app.get('/api/config', (_req, res) => {
         : null,
     groupBMimeEndMinutes: parseClockMinutes(process.env.ZEPHYR_GROUP_B_MIME_END),
     groupCMimeEndMinutes: parseClockMinutes(process.env.ZEPHYR_GROUP_C_MIME_END),
+    arrivalRadiusMeters: parsePositiveMeters(process.env.ZEPHYR_DESTINATION_ARRIVAL_RADIUS_METERS),
   });
 });
 
