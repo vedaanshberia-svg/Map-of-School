@@ -18,7 +18,7 @@ const __dirname = path.dirname(__filename);
 
 const CAMPUS_LAT = 26.1041419;
 const CAMPUS_LNG = 91.7183572;
-const VISITOR_TTL_MS = 45_000;
+const VISITOR_TTL_MS = 20_000;
 
 function parseClockMinutes(value: string | undefined): number | null {
   if (!value) return null;
@@ -95,6 +95,17 @@ function getTrafficSnapshot(): CampusTrafficSnapshot {
 
 const app = express();
 app.use(express.json({ limit: '12mb' }));
+
+app.post('/api/telemetry/leave', (req, res) => {
+  const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+  if (!sessionId || sessionId.length > 96) {
+    res.status(400).json({ error: 'A valid anonymous sessionId is required.' });
+    return;
+  }
+  activeVisitors.delete(sessionId);
+  cachedTrafficSnapshot = null;
+  res.json({ ok: true });
+});
 
 app.post('/api/telemetry/ping', (req, res) => {
   const now = Date.now();
