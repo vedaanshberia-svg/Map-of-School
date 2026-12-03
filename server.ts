@@ -540,11 +540,11 @@ app.post('/api/admin/settings', requireAdmin, async (req, res) => {
     (typeof eventDate === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(eventDate) &&
       Number.isFinite(Date.parse(eventDate + 'T00:00:00Z')));
   const validGroupBMime = groupBMimeEnd === null ||
-    (Number.isInteger(groupBMimeEnd) && groupBMimeEnd >= 730 && groupBMimeEnd <= 750);
+    (Number.isInteger(groupBMimeEnd) && groupBMimeEnd >= 730 && groupBMimeEnd <= 745);
   const validGroupCResolution = groupCResolution === null ||
     groupCResolution === 'mime-then-dispersal' || groupCResolution === 'dispersal-only';
   const validGroupCMime = groupCMimeEnd === null ||
-    (Number.isInteger(groupCMimeEnd) && groupCMimeEnd >= 950 && groupCMimeEnd <= 960);
+    (Number.isInteger(groupCMimeEnd) && groupCMimeEnd >= 950 && groupCMimeEnd <= 955);
   const validRadius = arrivalRadius === null ||
     (Number.isFinite(arrivalRadius) && arrivalRadius >= 1 && arrivalRadius <= 100);
 
