@@ -20,6 +20,16 @@ const CAMPUS_LAT = 26.1041419;
 const CAMPUS_LNG = 91.7183572;
 const VISITOR_TTL_MS = 45_000;
 
+function parseClockMinutes(value: string | undefined): number | null {
+  if (!value) return null;
+  const match = /^(\\d{1,2}):(\\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour > 23 || minute > 59) return null;
+  return hour * 60 + minute;
+}
+
 const activeVisitors = new Map<string, VisitorTelemetrySample>();
 const ADMIN_SESSION_COOKIE = 'zephyr_admin_session';
 const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
@@ -219,6 +229,8 @@ app.get('/api/config', (_req, res) => {
       process.env.ZEPHYR_GROUP_C_CONFLICT_RESOLUTION === 'dispersal-only'
         ? process.env.ZEPHYR_GROUP_C_CONFLICT_RESOLUTION
         : null,
+    groupBMimeEndMinutes: parseClockMinutes(process.env.ZEPHYR_GROUP_B_MIME_END),
+    groupCMimeEndMinutes: parseClockMinutes(process.env.ZEPHYR_GROUP_C_MIME_END),
   });
 });
 
