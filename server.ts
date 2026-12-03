@@ -104,6 +104,7 @@ app.post('/api/telemetry/ping', (req, res) => {
     lng?: unknown;
     accuracy?: unknown;
     groupId?: unknown;
+    locationTimestamp?: unknown;
     samples?: unknown;
   };
 
@@ -111,7 +112,7 @@ app.post('/api/telemetry/ping', (req, res) => {
     const batch = body.samples.slice(0, 12_000);
     for (const item of batch) {
       if (!item || typeof item !== 'object') continue;
-      const rec = item as { sessionId?: unknown; lat?: unknown; lng?: unknown; accuracy?: unknown; groupId?: unknown };
+      const rec = item as { sessionId?: unknown; lat?: unknown; lng?: unknown; accuracy?: unknown; groupId?: unknown; locationTimestamp?: unknown };
       if (
         typeof rec.sessionId === 'string' &&
         rec.sessionId.trim().length > 0 &&
@@ -120,6 +121,9 @@ app.post('/api/telemetry/ping', (req, res) => {
         Number.isFinite(rec.lat) &&
         typeof rec.lng === 'number' &&
         Number.isFinite(rec.lng) &&
+        Math.abs(rec.lat) <= 90 && Math.abs(rec.lng) <= 180 &&
+        typeof rec.accuracy === 'number' && Number.isFinite(rec.accuracy) && rec.accuracy > 0 && rec.accuracy <= 30 &&
+        typeof rec.locationTimestamp === 'number' && Number.isFinite(rec.locationTimestamp) && Math.abs(now - rec.locationTimestamp) <= 15_000 &&
         (rec.groupId === 'A' || rec.groupId === 'B' || rec.groupId === 'C')
       ) {
         activeVisitors.set(rec.sessionId.trim(), {
@@ -146,6 +150,7 @@ app.post('/api/telemetry/ping', (req, res) => {
   const lng = body?.lng;
   const accuracy = body?.accuracy;
   const groupId = body?.groupId;
+  const locationTimestamp = body?.locationTimestamp;
 
   if (
     !sessionId ||
@@ -154,6 +159,9 @@ app.post('/api/telemetry/ping', (req, res) => {
     !Number.isFinite(lat) ||
     typeof lng !== 'number' ||
     !Number.isFinite(lng) ||
+    Math.abs(lat) > 90 || Math.abs(lng) > 180 ||
+    typeof accuracy !== 'number' || !Number.isFinite(accuracy) || accuracy <= 0 || accuracy > 30 ||
+    typeof locationTimestamp !== 'number' || !Number.isFinite(locationTimestamp) || Math.abs(now - locationTimestamp) > 15_000 ||
     (groupId !== 'A' && groupId !== 'B' && groupId !== 'C')
   ) {
     res.status(400).json({ error: 'Valid sessionId, lat, and lng are required.' });
