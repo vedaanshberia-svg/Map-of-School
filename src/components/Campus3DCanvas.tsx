@@ -245,12 +245,27 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
 
     world.setTrafficSegments([]);
     // User view keeps navigation pathways strictly in high-visibility green tones
-    const routePalette: Array<{ color: string; halo: string }> = [
-      { color: '#22c55e', halo: '#86efac' },
-      { color: '#16a34a', halo: '#4ade80' },
-      { color: '#15803d', halo: '#86efac' },
-      { color: '#4ade80', halo: '#bbf7d0' },
-    ];
+    const routePalette: Array<{ color: string; halo: string }> =
+      routeModeRef.current === 'red'
+        ? [
+            { color: '#DC2626', halo: '#FCA5A5' },
+            { color: '#B91C1C', halo: '#F87171' },
+            { color: '#EF4444', halo: '#FECACA' },
+            { color: '#991B1B', halo: '#FCA5A5' },
+          ]
+        : routeModeRef.current === 'blue'
+          ? [
+              { color: '#2563EB', halo: '#93C5FD' },
+              { color: '#1D4ED8', halo: '#60A5FA' },
+              { color: '#3B82F6', halo: '#BFDBFE' },
+              { color: '#1E40AF', halo: '#93C5FD' },
+            ]
+          : [
+              { color: '#16A34A', halo: '#86EFAC' },
+              { color: '#15803D', halo: '#4ADE80' },
+              { color: '#22C55E', halo: '#BBF7D0' },
+              { color: '#166534', halo: '#86EFAC' },
+            ];
     const resolvedRoutes =
       activeRoutes && activeRoutes.length > 0
         ? activeRoutes
@@ -268,12 +283,14 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
         .map((r, idx) => ({
           points: r.campusPathLatLng.map(latLngToLocal),
           targetLocal: latLngToLocal(r.entranceLatLng),
-          colorHex: resolvedRoutes.length > 1 ? routePalette[idx % routePalette.length].color : undefined,
-          haloHex: resolvedRoutes.length > 1 ? routePalette[idx % routePalette.length].halo : undefined,
+          // Pass the group colour explicitly even for a single route so it
+          // never inherits another group's material colour in a reused canvas.
+          colorHex: routePalette[idx % routePalette.length].color,
+          haloHex: routePalette[idx % routePalette.length].halo,
         })),
     );
     renderImmediateRef.current?.();
-  }, [mode, trafficSegments, activeRoute, activeRoutes, sceneReady]);
+  }, [mode, routeMode, trafficSegments, activeRoute, activeRoutes, sceneReady]);
 
   useEffect(() => {
     projectIdentifiersRef.current?.();
