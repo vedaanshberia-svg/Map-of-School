@@ -720,6 +720,7 @@ function CampusNavigatorApp() {
       return geometry ? [{ id: zone.zoneId, points: geometry.polygonLocal, level: zone.trafficLevel }] : [];
     });
   }, [adminTraffic]);
+  const selectedTrafficZone = adminTraffic?.zones.find((zone) => zone.zoneId === adminSelectedZoneId) ?? null;
 
   const selectedPlaceIds = useMemo(
     () => (selectedPlaceId ? [selectedPlaceId] : []),
@@ -1694,6 +1695,22 @@ function CampusNavigatorApp() {
               <span className="text-[10px] text-slate-500 dark:text-indigo-200">A {adminTraffic?.groupCounts?.A ?? 0} · B {adminTraffic?.groupCounts?.B ?? 0} · C {adminTraffic?.groupCounts?.C ?? 0}</span>
               {adminAuthorized && <button type="button" onClick={() => void handleAdminLogout()} className="rounded-md border border-slate-300 px-2 py-1 font-semibold hover:bg-slate-100 dark:border-indigo-400/40 dark:hover:bg-indigo-950">Sign out</button>}
             </div>
+            <div className="grid w-full grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
+              {(adminTraffic?.zones ?? []).map((zone) => (
+                <button key={zone.zoneId} type="button" onClick={() => setAdminSelectedZoneId(zone.zoneId)} aria-pressed={adminSelectedZoneId === zone.zoneId} className={`min-w-0 rounded-lg border px-2 py-1.5 text-left ${adminSelectedZoneId === zone.zoneId ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/80' : 'border-slate-200 bg-slate-50 dark:border-indigo-500/30 dark:bg-[#101438]'}`}>
+                  <span className="block truncate text-[10px] font-bold text-slate-800 dark:text-indigo-100">{zone.zoneName}</span>
+                  <span className="mt-0.5 block text-[11px] font-extrabold text-slate-900 dark:text-white">{zone.visitorCount} active devices</span>
+                  <span className={`mt-0.5 block text-[9px] font-bold uppercase ${zone.trafficLevel === 'red' ? 'text-red-600' : zone.trafficLevel === 'yellow' ? 'text-yellow-700' : 'text-blue-600'}`}>{zone.trafficLevel} · relative density</span>
+                </button>
+              ))}
+            </div>
+            {selectedTrafficZone && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50/80 px-2.5 py-2 text-[11px] dark:border-indigo-400/30 dark:bg-indigo-950/50">
+                <span className="font-bold text-slate-900 dark:text-white">{selectedTrafficZone.zoneName}</span>
+                <span>{selectedTrafficZone.visitorCount} active devices · {selectedTrafficZone.trafficLevel.toUpperCase()} traffic</span>
+                <span className="text-slate-600 dark:text-indigo-200">Capacity and occupancy percentage are not configured; this is relative device density.</span>
+              </div>
+            )}
           </div>
         )}
       </header>
