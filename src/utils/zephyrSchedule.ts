@@ -228,7 +228,9 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
   }
 
   if (nowMinutes >= minute(13, 25) && nowMinutes < minute(14, 15)) {
-    return decision('going-to-show', 'spot-stageshow', 'Stage Show · Auditorium', 'Proceed to Stage Show', 'The Stage Show begins at 1:30 PM. Stay at the auditorium until 2:15 PM.', true);
+    const showStarted = nowMinutes >= minute(13, 30);
+    const phase = showStarted && arrivedAtTargetId === 'spot-stageshow' ? 'at-show' : 'going-to-show';
+    return decision(phase, 'spot-stageshow', 'Stage Show · Auditorium', showStarted ? 'Stage Show in progress' : 'Proceed to Stage Show', 'The Stage Show begins at 1:30 PM. Stay at the auditorium until 2:15 PM.', true);
   }
   const exploreNow = explore(minute(14, 15), minute(15, 45));
   if (exploreNow) return exploreNow;
