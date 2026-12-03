@@ -228,6 +228,9 @@ const SUPPORTED_TRAFFIC_ZONE_IDS = new Set([
 
 const ADMIN_SESSION_COOKIE = 'zephyr_admin_session';
 const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const adminLoginAttempts = new Map<string, { count: number; windowStartedAt: number }>();
+const ADMIN_LOGIN_WINDOW_MS = 10 * 60 * 1000;
+const ADMIN_LOGIN_MAX_ATTEMPTS = 5;
 
 function safeStringEqual(a: string, b: string): boolean {
   const aBytes = Buffer.from(a);
@@ -244,7 +247,12 @@ function hasAdminSession(req: express.Request): boolean {
   const header = req.headers.cookie || '';
   const match = header.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${ADMIN_SESSION_COOKIE}=`));
   if (!match || !process.env.ADMIN_SESSION_SECRET) return false;
-  const raw = decodeURIComponent(match.slice(ADMIN_SESSION_COOKIE.length + 1));
+  let raw = '';
+  try {
+    raw = decodeURIComponent(match.slice(ADMIN_SESSION_COOKIE.length + 1));
+  } catch {
+    return false;
+  }
   const [expiresAt, signature] = raw.split('.');
   if (!expiresAt || !signature || !/^\d+$/.test(expiresAt) || Number(expiresAt) <= Date.now()) return false;
   return safeStringEqual(signature, signAdminExpiry(expiresAt));
@@ -416,11 +424,24 @@ app.post('/api/admin/login', (req, res) => {
     res.status(503).json({ error: 'Admin authentication is not configured on this deployment.' });
     return;
   }
+  const now = Date.now();
+  const attemptKey = req.ip || req.socket.remoteAddress || 'unknown';
+  const existingAttempt = adminLoginAttempts.get(attemptKey);
+  const attempts = !existingAttempt || now - existingAttempt.windowStartedAt > ADMIN_LOGIN_WINDOW_MS
+    ? { count: 0, windowStartedAt: now }
+    : existingAttempt;
+  if (attempts.count >= ADMIN_LOGIN_MAX_ATTEMPTS) {
+    res.status(429).json({ error: 'Too many sign-in attempts. Try again later.' });
+    return;
+  }
   const supplied = typeof req.body?.password === 'string' ? req.body.password : '';
   if (!supplied || !safeStringEqual(supplied, expectedPassword)) {
+    attempts.count += 1;
+    adminLoginAttempts.set(attemptKey, attempts);
     res.status(401).json({ error: 'Incorrect administrator password.' });
     return;
   }
+  adminLoginAttempts.delete(attemptKey);
   const expiresAt = String(Date.now() + ADMIN_SESSION_TTL_MS);
   const signed = `${expiresAt}.${signAdminExpiry(expiresAt)}`;
   const secure = (process.env.APP_URL || '').startsWith('https://') || process.env.NODE_ENV === 'production';
@@ -442,7 +463,9 @@ app.get('/api/admin/traffic', requireAdmin, async (req, res) => {
     const samples = hasSharedTrafficStore
       ? await readSharedTrafficSamples(now)
       : (pruneStaleVisitors(now), Array.from(activeVisitors.values()));
-    const zoneSettings = hasSharedTrafficStore ? await readTrafficZoneSettings() : [];
+    const zoneSettings = hasSharedTrafficStore
+      ? await readTrafficZoneSettings().catch(() => [])
+      : [];
     if (hasSharedTrafficStore) await pruneSharedTrafficSamples(now);
     const byZoneId = new Map(zoneSettings.map((setting) => [setting.zone_id, setting]));
     const snapshot = computeCampusTrafficDensity(samples, now, VISITOR_TTL_MS, groupFilter);
@@ -536,9 +559,13 @@ app.post('/api/admin/settings', requireAdmin, async (req, res) => {
   const arrivalRadius = body.arrivalRadiusMeters === '' || body.arrivalRadiusMeters === null
     ? null : Number(body.arrivalRadiusMeters);
 
+  const parsedEventDate = typeof eventDate === 'string'
+    ? new Date(eventDate + 'T00:00:00.000Z')
+    : null;
   const validDate = eventDate === null ||
     (typeof eventDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(eventDate) &&
-      Number.isFinite(Date.parse(eventDate + 'T00:00:00Z')));
+      parsedEventDate !== null && Number.isFinite(parsedEventDate.getTime()) &&
+      parsedEventDate.toISOString().slice(0, 10) === eventDate);
   const validGroupBMime = groupBMimeEnd === null ||
     (Number.isInteger(groupBMimeEnd) && groupBMimeEnd >= 730 && groupBMimeEnd <= 745);
   const validGroupCResolution = groupCResolution === null ||
