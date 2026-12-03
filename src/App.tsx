@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { Campus3DCanvas } from './components/Campus3DCanvas';
 import {
+  CAMPUS_BUILDINGS,
   CAMPUS_PLACES,
   CAMPUS_ZONES,
   WALK_EDGES,
@@ -243,6 +244,18 @@ function CampusNavigatorApp() {
   const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
   const [adminGroupFilter, setAdminGroupFilter] = useState<'all' | 'A' | 'B' | 'C'>('all');
   const [adminSelectedZoneId, setAdminSelectedZoneId] = useState<string | null>(null);
+  const [adminSettingsDraft, setAdminSettingsDraft] = useState({
+    eventDate: '',
+    groupBExplorationEndConfirmed: false,
+    groupBMimeEndTime: '',
+    groupCMimeAndDispersalResolution: '' as '' | 'mime-then-dispersal' | 'dispersal-only',
+    groupCMimeEndTime: '',
+    arrivalRadiusMeters: '',
+  });
+  const [adminSettingsStorageAvailable, setAdminSettingsStorageAvailable] = useState(false);
+  const [adminSettingsMessage, setAdminSettingsMessage] = useState<string | null>(null);
+  const [adminZoneSettingsDraft, setAdminZoneSettingsDraft] = useState<Record<string, { capacity: string; moderateThresholdPercent: string; highThresholdPercent: string }>>({});
+  const [adminZoneSettingsMessage, setAdminZoneSettingsMessage] = useState<string | null>(null);
   const [locationTrackingEnabled, setLocationTrackingEnabled] = useState(false);
   const telemetrySessionId = useMemo(() => getOrCreateTelemetrySessionId(), []);
 
@@ -500,6 +513,21 @@ function CampusNavigatorApp() {
               : null,
           groupCMimeEndMinutes: typeof config.groupCMimeEndMinutes === 'number' ? config.groupCMimeEndMinutes : null,
           arrivalRadiusMeters: typeof config.arrivalRadiusMeters === 'number' && config.arrivalRadiusMeters > 0 ? config.arrivalRadiusMeters : null,
+        });
+        setAdminSettingsDraft({
+          eventDate: typeof config.zephyrEventDate === 'string' ? config.zephyrEventDate : '',
+          groupBExplorationEndConfirmed: config.groupBExplorationEndConfirmed === true,
+          groupBMimeEndTime: typeof config.groupBMimeEndMinutes === 'number'
+            ? String(Math.floor(config.groupBMimeEndMinutes / 60)).padStart(2, '0') + ':' + String(config.groupBMimeEndMinutes % 60).padStart(2, '0')
+            : '',
+          groupCMimeAndDispersalResolution:
+            config.groupCMimeAndDispersalResolution === 'mime-then-dispersal' || config.groupCMimeAndDispersalResolution === 'dispersal-only'
+              ? config.groupCMimeAndDispersalResolution
+              : '',
+          groupCMimeEndTime: typeof config.groupCMimeEndMinutes === 'number'
+            ? String(Math.floor(config.groupCMimeEndMinutes / 60)).padStart(2, '0') + ':' + String(config.groupCMimeEndMinutes % 60).padStart(2, '0')
+            : '',
+          arrivalRadiusMeters: typeof config.arrivalRadiusMeters === 'number' ? String(config.arrivalRadiusMeters) : '',
         });
       })
       .catch(() => {});
@@ -798,8 +826,10 @@ function CampusNavigatorApp() {
 
   const adminTrafficZones: TrafficZoneSpec[] = useMemo(() => {
     return (adminTraffic?.zones ?? []).flatMap((zone) => {
-      const geometry = CAMPUS_ZONES.find((item) => item.id === zone.zoneId);
-      return geometry ? [{ id: zone.zoneId, points: geometry.polygonLocal, level: zone.trafficLevel }] : [];
+      const zoneGeometry = CAMPUS_ZONES.find((item) => item.id === zone.zoneId);
+      const buildingGeometry = CAMPUS_BUILDINGS.find((item) => 'building-' + item.id === zone.zoneId);
+      const points = zoneGeometry?.polygonLocal ?? buildingGeometry?.polygonsLocal[0];
+      return points && points.length >= 3 ? [{ id: zone.zoneId, points, level: zone.trafficLevel }] : [];
     });
   }, [adminTraffic]);
   const selectedTrafficZone = adminTraffic?.zones.find((zone) => zone.zoneId === adminSelectedZoneId) ?? null;
