@@ -38,6 +38,7 @@ import {
   CAMPUS_ZONES,
   WALK_EDGES,
   WALK_NODES,
+  localToLatLng,
   projectGpsToCampusWorld,
   type CampusPlace,
 } from './data/campusGeometry';
@@ -233,7 +234,9 @@ function CampusNavigatorApp() {
     groupCMimeAndDispersalResolution: 'mime-then-dispersal' | 'dispersal-only' | null;
     groupCMimeEndMinutes: number | null;
     arrivalRadiusMeters: number | null;
-  }>({ eventDate: null, groupBExplorationEndConfirmed: false, groupBMimeEndMinutes: null, groupCMimeAndDispersalResolution: null, groupCMimeEndMinutes: null, arrivalRadiusMeters: null });
+    groupBRegistrationLocalX: number | null;
+    groupBRegistrationLocalZ: number | null;
+  }>({ eventDate: null, groupBExplorationEndConfirmed: false, groupBMimeEndMinutes: null, groupCMimeAndDispersalResolution: null, groupCMimeEndMinutes: null, arrivalRadiusMeters: null, groupBRegistrationLocalX: null, groupBRegistrationLocalZ: null });
   const [geofenceInside, setGeofenceInside] = useState(false);
   const [registrationComplete, setRegistrationComplete] = useState(false);
   const [completedPlaceIds, setCompletedPlaceIds] = useState<string[]>([]);
@@ -251,6 +254,8 @@ function CampusNavigatorApp() {
     groupCMimeAndDispersalResolution: '' as '' | 'mime-then-dispersal' | 'dispersal-only',
     groupCMimeEndTime: '',
     arrivalRadiusMeters: '',
+    groupBRegistrationLocalX: String(CAMPUS_PLACES.find((place) => place.id === 'spot-simulation-pathway')?.local.x ?? ''),
+    groupBRegistrationLocalZ: String(CAMPUS_PLACES.find((place) => place.id === 'spot-simulation-pathway')?.local.z ?? ''),
   });
   const [adminSettingsStorageAvailable, setAdminSettingsStorageAvailable] = useState(false);
   const [adminSettingsMessage, setAdminSettingsMessage] = useState<string | null>(null);
@@ -407,6 +412,8 @@ function CampusNavigatorApp() {
       groupCMimeAndDispersalResolution: adminSettingsDraft.groupCMimeAndDispersalResolution || null,
       groupCMimeEndMinutes: toMinutes(adminSettingsDraft.groupCMimeEndTime),
       arrivalRadiusMeters: adminSettingsDraft.arrivalRadiusMeters === '' ? null : Number(adminSettingsDraft.arrivalRadiusMeters),
+      groupBRegistrationLocalX: Number(adminSettingsDraft.groupBRegistrationLocalX),
+      groupBRegistrationLocalZ: Number(adminSettingsDraft.groupBRegistrationLocalZ),
     };
     try {
       const response = await fetch('/api/admin/settings', {
@@ -426,7 +433,14 @@ function CampusNavigatorApp() {
         groupCMimeAndDispersalResolution: payload.groupCMimeAndDispersalResolution,
         groupCMimeEndMinutes: payload.groupCMimeEndMinutes,
         arrivalRadiusMeters: payload.arrivalRadiusMeters,
+        groupBRegistrationLocalX: payload.groupBRegistrationLocalX,
+        groupBRegistrationLocalZ: payload.groupBRegistrationLocalZ,
       });
+      const redRegistration = CAMPUS_PLACES.find((place) => place.id === 'spot-simulation-pathway');
+      if (redRegistration) {
+        redRegistration.local = { x: payload.groupBRegistrationLocalX, z: payload.groupBRegistrationLocalZ };
+        redRegistration.latLng = localToLatLng(redRegistration.local);
+      }
       setAdminSettingsMessage('Event and navigation settings saved to the shared database.');
     } catch {
       setAdminSettingsMessage('Could not contact the shared administrator settings service.');
@@ -487,6 +501,8 @@ function CampusNavigatorApp() {
             ? String(Math.floor(settings.groupCMimeEndMinutes / 60)).padStart(2, '0') + ':' + String(settings.groupCMimeEndMinutes % 60).padStart(2, '0')
             : '',
           arrivalRadiusMeters: typeof settings.arrivalRadiusMeters === 'number' ? String(settings.arrivalRadiusMeters) : '',
+          groupBRegistrationLocalX: typeof settings.groupBRegistrationLocalX === 'number' ? String(settings.groupBRegistrationLocalX) : previous.groupBRegistrationLocalX,
+          groupBRegistrationLocalZ: typeof settings.groupBRegistrationLocalZ === 'number' ? String(settings.groupBRegistrationLocalZ) : previous.groupBRegistrationLocalZ,
         }));
       })
       .catch(() => {
@@ -642,7 +658,16 @@ function CampusNavigatorApp() {
               : null,
           groupCMimeEndMinutes: typeof config.groupCMimeEndMinutes === 'number' ? config.groupCMimeEndMinutes : null,
           arrivalRadiusMeters: typeof config.arrivalRadiusMeters === 'number' && config.arrivalRadiusMeters > 0 ? config.arrivalRadiusMeters : null,
+          groupBRegistrationLocalX: typeof config.groupBRegistrationLocalX === 'number' ? config.groupBRegistrationLocalX : null,
+          groupBRegistrationLocalZ: typeof config.groupBRegistrationLocalZ === 'number' ? config.groupBRegistrationLocalZ : null,
         });
+        if (typeof config.groupBRegistrationLocalX === 'number' && typeof config.groupBRegistrationLocalZ === 'number') {
+          const redRegistration = CAMPUS_PLACES.find((place) => place.id === 'spot-simulation-pathway');
+          if (redRegistration) {
+            redRegistration.local = { x: config.groupBRegistrationLocalX, z: config.groupBRegistrationLocalZ };
+            redRegistration.latLng = localToLatLng(redRegistration.local);
+          }
+        }
 
       } catch {
         // Keep the last valid configuration during a short connectivity interruption.
@@ -774,7 +799,10 @@ function CampusNavigatorApp() {
       gpsPosition.accuracy,
     );
     const arrivalPoint = arrivalProjection.local;
-    const nearestDistance = Math.min(...candidates.map((point) =>
+    const arrivalCandidates = targetId === 'spot-simulation-pathway' && resolved.markerLocal
+      ? [resolved.markerLocal]
+      : candidates;
+    const nearestDistance = Math.min(...arrivalCandidates.map((point) =>
       Math.hypot(arrivalPoint.x - point.x, arrivalPoint.z - point.z),
     ));
     if (
@@ -942,7 +970,7 @@ function CampusNavigatorApp() {
     if (!selectedPlaceId) return null;
     const origin = gpsPosition ? { lat: gpsPosition.lat, lng: gpsPosition.lng } : null;
     return findShortestCampusPath(origin, selectedPlaceId);
-  }, [selectedPlaceId, gpsPosition]);
+  }, [selectedPlaceId, gpsPosition, zephyrSettings.groupBRegistrationLocalX, zephyrSettings.groupBRegistrationLocalZ]);
 
   const activeRoutes: ComputedCampusRoute[] = useMemo(() => {
     return activeRoute ? [activeRoute] : [];
