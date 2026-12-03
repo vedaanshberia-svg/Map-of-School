@@ -8,6 +8,10 @@ import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
+  CAMPUS_BUILDINGS,
+  CAMPUS_ZONES,
+} from './src/data/campusGeometry';
+import {
   computeCampusTrafficDensity,
   type CampusTrafficSnapshot,
   type VisitorTelemetrySample,
@@ -159,6 +163,68 @@ async function pruneSharedTrafficSamples(now: number): Promise<void> {
   );
   if (!response.ok) throw new Error(`Shared traffic storage cleanup failed (${response.status}).`);
 }
+
+interface ZephyrAdminSettings {
+  event_date: string | null;
+  group_b_exploration_end_confirmed: boolean;
+  group_b_mime_end_minutes: number | null;
+  group_c_conflict_resolution: 'mime-then-dispersal' | 'dispersal-only' | null;
+  group_c_mime_end_minutes: number | null;
+  destination_arrival_radius_meters: number | null;
+}
+
+interface TrafficZoneSetting {
+  zone_id: string;
+  capacity: number | null;
+  moderate_threshold_percent: number;
+  high_threshold_percent: number;
+  updated_at?: string;
+}
+
+function environmentZephyrSettings(): ZephyrAdminSettings {
+  return {
+    event_date: /^\\d{4}-\\d{2}-\\d{2}$/.test(process.env.ZEPHYR_EVENT_DATE || '')
+      ? process.env.ZEPHYR_EVENT_DATE as string
+      : null,
+    group_b_exploration_end_confirmed: process.env.ZEPHYR_GROUP_B_NOON_END_CONFIRMED === 'true',
+    group_b_mime_end_minutes: parseClockMinutes(process.env.ZEPHYR_GROUP_B_MIME_END),
+    group_c_conflict_resolution:
+      process.env.ZEPHYR_GROUP_C_CONFLICT_RESOLUTION === 'mime-then-dispersal' ||
+      process.env.ZEPHYR_GROUP_C_CONFLICT_RESOLUTION === 'dispersal-only'
+        ? process.env.ZEPHYR_GROUP_C_CONFLICT_RESOLUTION
+        : null,
+    group_c_mime_end_minutes: parseClockMinutes(process.env.ZEPHYR_GROUP_C_MIME_END),
+    destination_arrival_radius_meters: parsePositiveMeters(process.env.ZEPHYR_DESTINATION_ARRIVAL_RADIUS_METERS),
+  };
+}
+
+async function readZephyrAdminSettings(): Promise<ZephyrAdminSettings> {
+  const fallback = environmentZephyrSettings();
+  if (!hasSharedTrafficStore) return fallback;
+  const response = await supabaseRequest(
+    'zephyr_admin_settings?select=event_date,group_b_exploration_end_confirmed,group_b_mime_end_minutes,group_c_conflict_resolution,group_c_mime_end_minutes,destination_arrival_radius_meters&id=eq.1',
+    { method: 'GET', headers: { 'Cache-Control': 'no-store' } },
+  );
+  if (!response.ok) throw new Error('Could not read administrator settings.');
+  const rows = (await response.json()) as Partial<ZephyrAdminSettings>[];
+  const row = rows[0];
+  return row ? { ...fallback, ...row } : fallback;
+}
+
+async function readTrafficZoneSettings(): Promise<TrafficZoneSetting[]> {
+  if (!hasSharedTrafficStore) return [];
+  const response = await supabaseRequest(
+    'campus_traffic_zone_settings?select=zone_id,capacity,moderate_threshold_percent,high_threshold_percent,updated_at',
+    { method: 'GET', headers: { 'Cache-Control': 'no-store' } },
+  );
+  if (!response.ok) throw new Error('Could not read campus traffic zone settings.');
+  return (await response.json()) as TrafficZoneSetting[];
+}
+
+const SUPPORTED_TRAFFIC_ZONE_IDS = new Set([
+  ...CAMPUS_ZONES.map((zone) => zone.id),
+  ...CAMPUS_BUILDINGS.map((building) => 'building-' + building.id),
+]);
 
 const ADMIN_SESSION_COOKIE = 'zephyr_admin_session';
 const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
