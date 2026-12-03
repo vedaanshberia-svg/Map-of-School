@@ -24,6 +24,10 @@ export interface CampusTexturePack {
   yogaSignMap: THREE.CanvasTexture;
   aharaSignMap: THREE.CanvasTexture;
   darkRoomSignMap: THREE.CanvasTexture;
+  liveMusicSignMap: THREE.CanvasTexture;
+  puppetSignMap: THREE.CanvasTexture;
+  auditoriumSignMap: THREE.CanvasTexture;
+  blueRegSignMap: THREE.CanvasTexture;
   solarPanelMap: THREE.CanvasTexture;
   personFigureMaps: THREE.CanvasTexture[];
   contactShadowMap: THREE.CanvasTexture;
@@ -473,24 +477,62 @@ export function createCampusTextures(maxAnisotropy: number): CampusTexturePack {
     }),
   );
 
-  // 9. Zephyr 2026 Confluence Main Stage Backdrop Texture
+  // 9. Zephyr 2026 Ensemble Festival Main Stage Backdrop LED Wall Texture
   const [stageCanvas, stageCtx] = makeCanvas(1024, 512);
   const stGrad = stageCtx.createLinearGradient(0, 0, 1024, 512);
-  stGrad.addColorStop(0, '#1e1b4b');
-  stGrad.addColorStop(0.5, '#312e81');
+  stGrad.addColorStop(0, '#0f0a2c');
+  stGrad.addColorStop(0.5, '#2e1065');
   stGrad.addColorStop(1, '#581c87');
   stageCtx.fillStyle = stGrad;
   stageCtx.fillRect(0, 0, 1024, 512);
+
+  // Diagonal concert light sweeps
+  stageCtx.save();
+  const beamLeft = stageCtx.createLinearGradient(140, 0, 420, 512);
+  beamLeft.addColorStop(0, 'rgba(56, 189, 248, 0.34)');
+  beamLeft.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
+  stageCtx.fillStyle = beamLeft;
+  stageCtx.beginPath();
+  stageCtx.moveTo(80, 0);
+  stageCtx.lineTo(240, 0);
+  stageCtx.lineTo(520, 512);
+  stageCtx.lineTo(250, 512);
+  stageCtx.closePath();
+  stageCtx.fill();
+
+  const beamRight = stageCtx.createLinearGradient(884, 0, 604, 512);
+  beamRight.addColorStop(0, 'rgba(232, 121, 249, 0.34)');
+  beamRight.addColorStop(1, 'rgba(232, 121, 249, 0.0)');
+  stageCtx.fillStyle = beamRight;
+  stageCtx.beginPath();
+  stageCtx.moveTo(784, 0);
+  stageCtx.lineTo(944, 0);
+  stageCtx.lineTo(774, 512);
+  stageCtx.lineTo(504, 512);
+  stageCtx.closePath();
+  stageCtx.fill();
+  stageCtx.restore();
+
+  // Subtle LED equalizer silhouette along bottom edge
+  for (let b = 0; b < 32; b++) {
+    const bh = 36 + Math.abs(Math.sin(b * 0.55)) * 88;
+    stageCtx.fillStyle = b % 2 === 0 ? 'rgba(251, 191, 36, 0.28)' : 'rgba(56, 189, 248, 0.26)';
+    stageCtx.fillRect(38 + b * 30, 478 - bh, 18, bh);
+  }
+
   stageCtx.strokeStyle = '#f59e0b';
   stageCtx.lineWidth = 12;
-  stageCtx.strokeRect(20, 20, 984, 472);
+  stageCtx.strokeRect(18, 18, 988, 476);
   stageCtx.fillStyle = '#fef3c7';
   stageCtx.font = 'bold 92px Georgia, serif';
   stageCtx.textAlign = 'center';
-  stageCtx.fillText('ZEPHYR 2026', 512, 225);
+  stageCtx.fillText('ZEPHYR 2026', 512, 212);
   stageCtx.fillStyle = '#fbbf24';
   stageCtx.font = 'bold 46px system-ui, sans-serif';
-  stageCtx.fillText('ENSEMBLE FESTIVAL  ·  STAGE', 512, 318);
+  stageCtx.fillText('MIME SHOW  ·  MAIN STAGE', 512, 298);
+  stageCtx.fillStyle = '#e0f2fe';
+  stageCtx.font = '600 24px system-ui, sans-serif';
+  stageCtx.fillText('SANSKRITI THE GURUKUL  ·  FOOTBALL GROUND', 512, 362);
   const stageBackdropMap = track(
     configureTexture(stageCanvas, {
       colorSpace: THREE.SRGBColorSpace,
@@ -662,6 +704,90 @@ export function createCampusTextures(maxAnisotropy: number): CampusTexturePack {
   darkCtx.fillText('SENSORY EXPERIENCE · BLOCK C', 256, 126);
   const darkRoomSignMap = track(
     configureTexture(darkCanvas, {
+      colorSpace: THREE.SRGBColorSpace,
+      anisotropy: maxAnisotropy,
+    }),
+  );
+
+  // 11e-3. Live Music Signboard (East Gray Plaza)
+  const [liveCanvas, liveCtx] = makeCanvas(512, 192);
+  liveCtx.fillStyle = '#180c24';
+  liveCtx.fillRect(0, 0, 512, 192);
+  liveCtx.strokeStyle = '#f43f5e';
+  liveCtx.lineWidth = 8;
+  liveCtx.strokeRect(10, 10, 492, 172);
+  liveCtx.fillStyle = '#ffe4e6';
+  liveCtx.font = 'bold 50px system-ui, sans-serif';
+  liveCtx.textAlign = 'center';
+  liveCtx.fillText('LIVE MUSIC', 256, 94);
+  liveCtx.fillStyle = '#fb7185';
+  liveCtx.font = '600 22px system-ui, sans-serif';
+  liveCtx.fillText('ACOUSTIC STAGE · GRAY PLAZA', 256, 144);
+  const liveMusicSignMap = track(
+    configureTexture(liveCanvas, {
+      colorSpace: THREE.SRGBColorSpace,
+      anisotropy: maxAnisotropy,
+    }),
+  );
+
+  // 11e-4. Puppet Show Elevated Platform Signboard (Old Block Courtyard)
+  const [puppetCanvas, puppetCtx] = makeCanvas(512, 192);
+  puppetCtx.fillStyle = '#2a0a12';
+  puppetCtx.fillRect(0, 0, 512, 192);
+  puppetCtx.strokeStyle = '#f59e0b';
+  puppetCtx.lineWidth = 8;
+  puppetCtx.strokeRect(10, 10, 492, 172);
+  puppetCtx.fillStyle = '#fef3c7';
+  puppetCtx.font = 'bold 48px Georgia, serif';
+  puppetCtx.textAlign = 'center';
+  puppetCtx.fillText('PUPPET SHOW', 256, 94);
+  puppetCtx.fillStyle = '#fda4af';
+  puppetCtx.font = '600 21px system-ui, sans-serif';
+  puppetCtx.fillText('ELEVATED COURTYARD PLATFORM', 256, 144);
+  const puppetSignMap = track(
+    configureTexture(puppetCanvas, {
+      colorSpace: THREE.SRGBColorSpace,
+      anisotropy: maxAnisotropy,
+    }),
+  );
+
+  // 11e-5. Auditorium Signboard (Auditorium Wing East Entrance)
+  const [audCanvas, audCtx] = makeCanvas(512, 192);
+  audCtx.fillStyle = '#1e1b4b';
+  audCtx.fillRect(0, 0, 512, 192);
+  audCtx.strokeStyle = '#a855f7';
+  audCtx.lineWidth = 8;
+  audCtx.strokeRect(10, 10, 492, 172);
+  audCtx.fillStyle = '#f3e8ff';
+  audCtx.font = 'bold 50px Georgia, serif';
+  audCtx.textAlign = 'center';
+  audCtx.fillText('STAGE SHOW', 256, 94);
+  audCtx.fillStyle = '#d8b4fe';
+  audCtx.font = '600 22px system-ui, sans-serif';
+  audCtx.fillText('MAIN HALL · ZEPHYR 2026', 256, 144);
+  const auditoriumSignMap = track(
+    configureTexture(audCanvas, {
+      colorSpace: THREE.SRGBColorSpace,
+      anisotropy: maxAnisotropy,
+    }),
+  );
+
+  // 11f. Blue Registration Desk Signboard (Stage Show – Dark Room Pathway)
+  const [blueRegCanvas, blueRegCtx] = makeCanvas(512, 192);
+  blueRegCtx.fillStyle = '#0f172a';
+  blueRegCtx.fillRect(0, 0, 512, 192);
+  blueRegCtx.strokeStyle = '#38bdf8';
+  blueRegCtx.lineWidth = 8;
+  blueRegCtx.strokeRect(10, 10, 492, 172);
+  blueRegCtx.fillStyle = '#f0f9ff';
+  blueRegCtx.font = 'bold 44px Georgia, serif';
+  blueRegCtx.textAlign = 'center';
+  blueRegCtx.fillText('REGISTRATION', 256, 90);
+  blueRegCtx.fillStyle = '#7dd3fc';
+  blueRegCtx.font = '600 22px system-ui, sans-serif';
+  blueRegCtx.fillText('BLUE ROUTE · CENTRAL PATHWAY', 256, 142);
+  const blueRegSignMap = track(
+    configureTexture(blueRegCanvas, {
       colorSpace: THREE.SRGBColorSpace,
       anisotropy: maxAnisotropy,
     }),
@@ -845,6 +971,10 @@ export function createCampusTextures(maxAnisotropy: number): CampusTexturePack {
     yogaSignMap,
     aharaSignMap,
     darkRoomSignMap,
+    liveMusicSignMap,
+    puppetSignMap,
+    auditoriumSignMap,
+    blueRegSignMap,
     solarPanelMap,
     personFigureMaps,
     contactShadowMap,

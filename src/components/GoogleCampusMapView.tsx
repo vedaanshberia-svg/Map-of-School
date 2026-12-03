@@ -8,8 +8,10 @@ import {
 } from '@vis.gl/react-google-maps';
 import {
   Building2,
-  Car,
+  Clapperboard,
   Cpu,
+  Flag,
+  Music,
   Palette,
   ShoppingBag,
   Sparkles,
@@ -55,8 +57,14 @@ function getPlaceBadgeStyle(place: CampusPlace, isSelected: boolean): string {
   if (place.id === 'spot-thrift-store') {
     return 'border-teal-600 bg-white/95 text-teal-900 shadow-lg';
   }
-  if (place.id === 'spot-simulation') {
+  if (place.id === 'spot-simulation' || place.id === 'spot-simulation-pathway') {
     return 'border-indigo-500 bg-white/95 text-indigo-900 shadow-lg';
+  }
+  if (place.id === 'spot-live-music') {
+    return 'border-rose-500 bg-white/95 text-rose-900 shadow-lg';
+  }
+  if (place.id === 'spot-puppet-show') {
+    return 'border-red-600 bg-white/95 text-red-900 shadow-lg';
   }
   return `${ACCENT_CLASSES[place.category]} shadow-lg`;
 }
@@ -71,14 +79,20 @@ function renderPlaceIcon(place: CampusPlace) {
   if (place.id === 'spot-thrift-store') {
     return <ShoppingBag className="h-3.5 w-3.5 shrink-0" />;
   }
-  if (place.id === 'spot-simulation') {
+  if (place.id === 'spot-live-music') {
+    return <Music className="h-3.5 w-3.5 shrink-0" />;
+  }
+  if (place.id === 'spot-simulation' || place.id === 'spot-simulation-pathway') {
     return <Cpu className="h-3.5 w-3.5 shrink-0" />;
+  }
+  if (place.id === 'spot-puppet-show' || place.id === 'spot-auditorium') {
+    return <Clapperboard className="h-3.5 w-3.5 shrink-0" />;
   }
   if (place.id === 'spot-ensemble') {
     return <Sparkles className="h-3.5 w-3.5 shrink-0" />;
   }
   if (place.id === 'spot-parking') {
-    return <Car className="h-3.5 w-3.5 shrink-0" />;
+    return <Flag className="h-3.5 w-3.5 shrink-0" />;
   }
   return <Building2 className="h-3.5 w-3.5 shrink-0" />;
 }
@@ -202,18 +216,18 @@ const SatelliteVectorOverlays: React.FC<SatelliteOverlaysProps> = ({
     const outline = new google.maps.Polyline({
       path: activeRoute.campusPathLatLng,
       geodesic: true,
-      strokeColor: '#bae6fd',
-      strokeOpacity: 0.55,
-      strokeWeight: 9,
+      strokeColor: '#052e16',
+      strokeOpacity: 0.78,
+      strokeWeight: 10,
       zIndex: 18,
       map,
     });
     const core = new google.maps.Polyline({
       path: activeRoute.campusPathLatLng,
       geodesic: true,
-      strokeColor: '#0ea5e9',
-      strokeOpacity: 0.96,
-      strokeWeight: 5,
+      strokeColor: '#22c55e',
+      strokeOpacity: 0.98,
+      strokeWeight: 5.5,
       zIndex: 20,
       map,
     });
@@ -254,11 +268,11 @@ const SatelliteVectorOverlays: React.FC<SatelliteOverlaysProps> = ({
       accuracyCircleRef.current = new google.maps.Circle({
         center,
         radius,
-        strokeColor: '#00f5d4',
-        strokeOpacity: 0.85,
+        strokeColor: '#22c55e',
+        strokeOpacity: 0.9,
         strokeWeight: 2,
-        fillColor: '#00f5d4',
-        fillOpacity: 0.16,
+        fillColor: '#22c55e',
+        fillOpacity: 0.18,
         clickable: false,
         zIndex: 25,
         map,
@@ -383,8 +397,8 @@ export const GoogleCampusMapView: React.FC<GoogleCampusMapViewProps> = ({
                 className="relative flex items-center justify-center"
                 title="Live GPS Location"
               >
-                <span className="absolute h-9 w-9 animate-ping rounded-full bg-teal-400/50" />
-                <span className="relative h-5 w-5 rounded-full border-[3px] border-white bg-teal-400 shadow-[0_0_16px_rgba(45,212,191,0.95)]" />
+                <span className="absolute h-10 w-10 animate-ping rounded-full bg-green-400/55" />
+                <span className="relative h-6 w-6 rounded-full border-[3px] border-green-950 bg-green-500 shadow-[0_0_18px_rgba(34,197,94,0.95)] ring-2 ring-green-300" />
               </div>
             </AdvancedMarker>
           )}

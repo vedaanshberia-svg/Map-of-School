@@ -28,7 +28,19 @@ export interface IdentifierAnchor {
   id: string;
   placeId?: string;
   label: string;
-  accent: 'food' | 'art' | 'show' | 'thrift' | 'sim' | 'service' | 'dark' | 'parking' | 'building';
+  accent:
+    | 'food'
+    | 'art'
+    | 'show'
+    | 'thrift'
+    | 'sim'
+    | 'service'
+    | 'dark'
+    | 'parking'
+    | 'music'
+    | 'puppet'
+    | 'auditorium'
+    | 'building';
   position: THREE.Vector3;
 }
 
@@ -130,6 +142,7 @@ export function buildCampusWorld(
   textures: CampusTexturePack,
   isSoftwareGl: boolean,
   initialTheme: CampusTheme = 'day',
+  initialRouteMode: 'green' | 'red' | 'blue' = 'green',
 ): CampusWorldHandle {
   const disposables: Array<{ dispose: () => void }> = [];
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
@@ -260,13 +273,13 @@ export function buildCampusWorld(
   registerNightLight(pitchFloodLight, 76);
 
   const stageZone = CAMPUS_ZONES.find((z) => z.kind === 'stage')!;
-  const stagePointLight = new THREE.PointLight('#e879f9', 68, 86, 1.15);
+  const stagePointLight = new THREE.PointLight('#e879f9', 76, 94, 1.15);
   stagePointLight.position.set(
-    (stageZone.boundsLocal.minX + stageZone.boundsLocal.maxX) / 2 + 5,
-    11,
+    (stageZone.boundsLocal.minX + stageZone.boundsLocal.maxX) / 2 + 5.5,
+    12.5,
     (stageZone.boundsLocal.minZ + stageZone.boundsLocal.maxZ) / 2,
   );
-  registerNightLight(stagePointLight, 68);
+  registerNightLight(stagePointLight, 76);
 
   const oldCourtyardLight = new THREE.PointLight('#fb923c', 62, 108, 1.15);
   oldCourtyardLight.position.set(WALK_NODES.Ain.local.x - 12, 14, WALK_NODES.Ain.local.z + 8);
@@ -558,7 +571,7 @@ export function buildCampusWorld(
 
   // Wide Orthogonal Pathways (3.4m trim corridor hugging Basketball Court; 5.4m along Old Block; 6.2m around Football Field so pitch never clips; 10.2m main avenues)
   const rightCorridorNodes = new Set(['courtW', 'Aent', 'cementN', 'oldRightAve']);
-  const courtEdgeNodes = new Set(['gnB', 'gnBCourt', 'thriftEnt', 'courtW']);
+  const courtEdgeNodes = new Set(['gnB', 'gnBCourt', 'thriftEast', 'thriftEnt', 'courtW']);
   const pitchEdgeNodes = new Set(['pitchE', 'pitchNE', 'pitchN', 'pitchNW', 'pitchW', 'pitchSW', 'artNE', 's1']);
   for (const [uId, vId] of WALK_EDGES) {
     const u = WALK_NODES[uId].local;
@@ -620,11 +633,12 @@ export function buildCampusWorld(
     cementDeck.receiveShadow = true;
     simGroup.add(cementDeck);
 
-    // 3 Sleek Simulation Area Pods inside the Gray Simulation Area Promenade (NO Food Stalls)
+    // West Gray Plaza: 3 Sleek Simulation Area Pods + Simulation Signboard (NO Food Stalls)
+    const simCenterX = WALK_NODES.simMid.local.x;
     const simPodConfigs = [
-      { xOff: -16.5, canopyHex: '#4f46e5', glowHex: '#818cf8' },
+      { xOff: -9.5, canopyHex: '#4f46e5', glowHex: '#818cf8' },
       { xOff: 0, canopyHex: '#0284c7', glowHex: '#38bdf8' },
-      { xOff: 16.5, canopyHex: '#6366f1', glowHex: '#a5b4fc' },
+      { xOff: 9.5, canopyHex: '#6366f1', glowHex: '#a5b4fc' },
     ];
     const boothBodyMat = trackMat(
       new THREE.MeshStandardMaterial({
@@ -646,7 +660,7 @@ export function buildCampusWorld(
 
     simPodConfigs.forEach((cfg) => {
       const pod = new THREE.Group();
-      pod.position.set(ccx + cfg.xOff, 0.13, ccz - cd * 0.14);
+      pod.position.set(simCenterX + cfg.xOff, 0.13, ccz - cd * 0.14);
 
       const canopyMat = trackMat(
         new THREE.MeshStandardMaterial({
@@ -665,33 +679,33 @@ export function buildCampusWorld(
         }),
       );
 
-      const cabin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.6, 2.7, 3.3)), boothBodyMat);
-      cabin.position.y = 1.35;
+      const cabin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.4, 2.6, 3.2)), boothBodyMat);
+      cabin.position.y = 1.3;
       cabin.castShadow = castShadow;
       pod.add(cabin);
 
-      const consoleDesk = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.8, 0.24, 1.55)), consoleMat);
-      consoleDesk.position.set(0, 1.18, 2.1);
+      const consoleDesk = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.6, 0.24, 1.5)), consoleMat);
+      consoleDesk.position.set(0, 1.16, 2.05);
       pod.add(consoleDesk);
 
-      [-1.8, 0, 1.8].forEach((mx) => {
-        const monitor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.15, 0.65, 0.16)), simScreenMat);
-        monitor.position.set(mx, 1.62, 1.95);
+      [-1.5, 0, 1.5].forEach((mx) => {
+        const monitor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.0, 0.62, 0.16)), simScreenMat);
+        monitor.position.set(mx, 1.58, 1.9);
         pod.add(monitor);
       });
 
-      const frontBanner = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.8, 0.55, 0.2)), headerGlowMat);
-      frontBanner.position.set(0, 2.55, 1.72);
+      const frontBanner = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.8, 0.52, 0.2)), headerGlowMat);
+      frontBanner.position.set(0, 2.5, 1.68);
       pod.add(frontBanner);
 
-      const awning = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.2, 0.44, 4.5)), canopyMat);
-      awning.position.set(0, 3.22, 0.45);
+      const awning = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.0, 0.42, 4.3)), canopyMat);
+      awning.position.set(0, 3.12, 0.42);
       awning.castShadow = castShadow;
       pod.add(awning);
 
-      [-3.15, 3.15].forEach((px) => {
-        const post = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 3.1, 8)), darkMetalMat);
-        post.position.set(px, 1.55, 2.4);
+      [-2.6, 2.6].forEach((px) => {
+        const post = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 3.0, 8)), darkMetalMat);
+        post.position.set(px, 1.5, 2.3);
         pod.add(post);
       });
 
@@ -699,7 +713,7 @@ export function buildCampusWorld(
     });
 
     const simSign = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(8.6, 1.85, 0.3)),
+      trackGeo(new THREE.BoxGeometry(7.8, 1.75, 0.3)),
       trackMat(
         new THREE.MeshStandardMaterial({
           color: '#ffffff',
@@ -711,22 +725,97 @@ export function buildCampusWorld(
         }),
       ),
     );
-    simSign.position.set(ccx, 4.55, ccz - cd * 0.14);
+    simSign.position.set(simCenterX, 4.45, ccz - cd * 0.14);
     simGroup.add(simSign);
 
     tagClickable(simGroup, 'spot-simulation', clickables);
     scene.add(simGroup);
 
+    const simMarkerPt = pxToLocal(690, 456);
     addLarge3DMarker(
       'spot-simulation',
       'Simulation Area',
       'sim',
-      ccx,
+      simMarkerPt.x,
       0.13,
-      ccz + cd * 0.28,
+      simMarkerPt.z,
       '#818cf8',
       1.9,
       8.4,
+    );
+
+    // East Gray Plaza: Live Music Acoustic Stage + Speaker Stacks + Signboard
+    const liveMusicCenterX = WALK_NODES.liveMusicMid.local.x;
+    const liveMusicGroup = new THREE.Group();
+    const liveStageDeck = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(9.6, 0.48, 5.8)),
+      trackMat(new THREE.MeshStandardMaterial({ color: '#1e1b2e', roughness: 0.58, metalness: 0.15 })),
+    );
+    liveStageDeck.position.set(liveMusicCenterX, 0.36, ccz - cd * 0.14);
+    liveStageDeck.castShadow = castShadow;
+    liveStageDeck.receiveShadow = true;
+    liveMusicGroup.add(liveStageDeck);
+
+    const liveTrimMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#fda4af',
+        emissive: new THREE.Color('#f43f5e'),
+        emissiveIntensity: 1.2,
+        roughness: 0.25,
+      }),
+    );
+    const liveRim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.8, 0.12, 6.0)), liveTrimMat);
+    liveRim.position.set(liveMusicCenterX, 0.56, ccz - cd * 0.14);
+    liveMusicGroup.add(liveRim);
+
+    const liveSpeakerMat = trackMat(new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.72 }));
+    [-3.9, 3.9].forEach((sx) => {
+      const spk = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 1.9, 1.0)), liveSpeakerMat);
+      spk.position.set(liveMusicCenterX + sx, 1.55, ccz - cd * 0.14 + 1.8);
+      spk.castShadow = castShadow;
+      const trussPost = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.14, 4.1, 8)), darkMetalMat);
+      trussPost.position.set(liveMusicCenterX + sx, 2.45, ccz - cd * 0.14 - 2.3);
+      liveMusicGroup.add(spk, trussPost);
+    });
+
+    const micPole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.05, 0.06, 1.75, 8)), darkMetalMat);
+    micPole.position.set(liveMusicCenterX, 1.48, ccz - cd * 0.14 + 1.3);
+    const micHead = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.11, 8, 8)), liveTrimMat);
+    micHead.position.set(liveMusicCenterX, 2.36, ccz - cd * 0.14 + 1.3);
+    const crossBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(8.6, 0.22, 0.26)), darkMetalMat);
+    crossBeam.position.set(liveMusicCenterX, 4.45, ccz - cd * 0.14 - 2.3);
+    liveMusicGroup.add(micPole, micHead, crossBeam);
+
+    const liveSign = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(7.2, 1.7, 0.28)),
+      trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#ffffff',
+          map: textures.liveMusicSignMap,
+          emissive: new THREE.Color('#f43f5e'),
+          emissiveMap: textures.liveMusicSignMap,
+          emissiveIntensity: 0.95,
+          roughness: 0.32,
+        }),
+      ),
+    );
+    liveSign.position.set(liveMusicCenterX, 4.45, ccz - cd * 0.14 - 2.0);
+    liveMusicGroup.add(liveSign);
+
+    tagClickable(liveMusicGroup, 'spot-live-music', clickables);
+    scene.add(liveMusicGroup);
+
+    const liveMarkerPt = pxToLocal(875, 456);
+    addLarge3DMarker(
+      'spot-live-music',
+      'Live Music',
+      'music',
+      liveMarkerPt.x,
+      0.13,
+      liveMarkerPt.z,
+      '#f43f5e',
+      1.4,
+      8.8,
     );
 
     // Second Simulation Area marker on the widened pathway between Old Academic Block & New Academic Block
@@ -769,6 +858,7 @@ export function buildCampusWorld(
     phase = 0,
     beaconHeight = 16.0,
     anchorId?: string,
+    hideBaseHalo = false,
   ) {
     const markerGroup = new THREE.Group();
     markerGroup.position.set(x, baseSurfaceY, z);
@@ -808,21 +898,23 @@ export function buildCampusWorld(
     markerGroup.add(mast);
 
     // Dual concentric radar ring on ground for crisp visibility from far away
-    const baseHalo = new THREE.Mesh(
-      trackGeo(new THREE.RingGeometry(2.5, 3.6, 32)),
-      trackMat(
-        new THREE.MeshBasicMaterial({
-          color: colorHex,
-          transparent: true,
-          opacity: 0.92,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
-      ),
-    );
-    baseHalo.rotation.x = -Math.PI / 2;
-    baseHalo.position.y = 0.24;
-    markerGroup.add(baseHalo);
+    if (!hideBaseHalo) {
+      const baseHalo = new THREE.Mesh(
+        trackGeo(new THREE.RingGeometry(2.5, 3.6, 32)),
+        trackMat(
+          new THREE.MeshBasicMaterial({
+            color: colorHex,
+            transparent: true,
+            opacity: 0.92,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        ),
+      );
+      baseHalo.rotation.x = -Math.PI / 2;
+      baseHalo.position.y = 0.24;
+      markerGroup.add(baseHalo);
+    }
 
     // Distinct Normal-Big 3D Beacon Crystal + Inverted Pointer Crown
     const pinY = beaconHeight + 2.2;
@@ -1162,6 +1254,55 @@ export function buildCampusWorld(
       );
     }
 
+    // Auditorium Wing (Block G): East doorway marquee canopy + Auditorium item marker (never labeled New Building)
+    if (bId === 'G') {
+      const audEntZ = WALK_NODES.Gent.local.z;
+      const audCanopy = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(3.6, 0.48, 8.6)),
+        trackMat(new THREE.MeshStandardMaterial({ color: '#312e81', roughness: 0.42 })),
+      );
+      audCanopy.position.set(bounds.maxX + 1.4, 4.1, audEntZ);
+      audCanopy.castShadow = castShadow;
+      group.add(audCanopy);
+
+      [-3.4, 3.4].forEach((zOff) => {
+        const pillar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 4.0, 10)), columnMat);
+        pillar.position.set(bounds.maxX + 2.7, 2.0, audEntZ + zOff);
+        group.add(pillar);
+      });
+
+      const audSign = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.28, 1.65, 6.8)),
+        trackMat(
+          new THREE.MeshStandardMaterial({
+            color: '#ffffff',
+            map: textures.auditoriumSignMap,
+            emissive: new THREE.Color('#a855f7'),
+            emissiveMap: textures.auditoriumSignMap,
+            emissiveIntensity: 0.95,
+            roughness: 0.3,
+          }),
+        ),
+      );
+      audSign.position.set(bounds.maxX + 3.25, 4.65, audEntZ);
+      audSign.rotation.y = Math.PI / 2;
+      group.add(audSign);
+
+      tagClickable(group, 'spot-stageshow', clickables);
+      tagClickable(group, 'spot-auditorium', clickables);
+      addLarge3DMarker(
+        'spot-stageshow',
+        'Stage Show',
+        'auditorium',
+        cx,
+        roofY + 0.1,
+        cz,
+        '#a855f7',
+        1.5,
+        7.5,
+      );
+    }
+
     scene.add(group);
   }
 
@@ -1356,7 +1497,7 @@ export function buildCampusWorld(
     scene.add(group);
 
     // 2 Composite 3D Food Truck Buses on West Side of Old Building Courtyard
-    const truckBaseX = yardMinX + (yardMaxX - yardMinX) * 0.28;
+    const truckBaseX = pxToLocal(196, 330).x;
     const ycz = (yardMinZ + yardMaxZ) / 2;
     const truckConfigs: Array<{ x: number; z: number; rotY: number; bodyHex: string; stripeHex: string }> = [
       { x: truckBaseX, z: ycz - 5.2, rotY: 0, bodyHex: '#f97316', stripeHex: '#fef3c7' },
@@ -1442,34 +1583,158 @@ export function buildCampusWorld(
       scene.add(bus);
     });
 
-    // 4 Colorful Illuminated Food Stalls ONLY inside the East Half of Old Block Courtyard!
-    const stallCenterX = yardMinX + (yardMaxX - yardMinX) * 0.74;
+    // Elevated Dais Platform at the Front of Old Academic Block Courtyard (Puppet Show Stage)
+    {
+      const daisPt = WALK_NODES.puppetStage.local; // pxToLocal(405, 435) - front of academic block near Afront
+      const daisGroup = new THREE.Group();
+      daisGroup.position.set(daisPt.x, 0.12, daisPt.z);
+
+      const daisSkirtMat = trackMat(new THREE.MeshStandardMaterial({ color: '#7f1d1d', roughness: 0.75 }));
+      const daisDeckWoodMat = trackMat(new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.55 }));
+      const carpetRunnerMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#991b1b',
+          roughness: 0.82,
+        }),
+      );
+      const curtainMat = trackMat(new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.68 }));
+      const puppetGoldMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#fbbf24',
+          emissive: new THREE.Color('#f59e0b'),
+          emissiveIntensity: 0.85,
+          roughness: 0.3,
+        }),
+      );
+
+      // Raised elevated dais platform (8.8m wide x 1.3m high x 5.8m deep)
+      const daisBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(8.6, 1.22, 5.6)), daisSkirtMat);
+      daisBase.position.y = 0.61;
+      daisBase.castShadow = castShadow;
+      daisBase.receiveShadow = true;
+      daisGroup.add(daisBase);
+
+      const daisDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.0, 0.16, 6.0)), daisDeckWoodMat);
+      daisDeck.position.y = 1.28;
+      daisDeck.castShadow = castShadow;
+      daisDeck.receiveShadow = true;
+      daisGroup.add(daisDeck);
+
+      // Red carpet runner along the center of the dais
+      const carpetRunner = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.6, 0.04, 6.0)), carpetRunnerMat);
+      carpetRunner.position.y = 1.38;
+      carpetRunner.receiveShadow = true;
+      daisGroup.add(carpetRunner);
+
+      // Ceremonial stairs facing South (+Z toward front exit Afront)
+      for (let s = 0; s < 3; s++) {
+        const stairZ = 3.2 + s * 0.45;
+        const stairH = (3 - s) * 0.38;
+        const stair = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.2, stairH, 0.5)), daisDeckWoodMat);
+        stair.position.set(0, stairH / 2, stairZ);
+        stair.castShadow = castShadow;
+        stair.receiveShadow = true;
+        daisGroup.add(stair);
+      }
+
+      // Open-air puppet theatre proscenium arch & side drapes on the dais
+      [-3.0, 3.0].forEach((xOff) => {
+        const pillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.38, 3.6, 0.38)), daisDeckWoodMat);
+        pillar.position.set(xOff, 3.08, -1.8);
+        pillar.castShadow = castShadow;
+        const drape = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 3.0, 0.28)), curtainMat);
+        drape.position.set(xOff * 0.82, 2.8, -1.6);
+        daisGroup.add(pillar, drape);
+      });
+
+      const daisBackdrop = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(5.8, 2.8, 0.22)),
+        trackMat(new THREE.MeshStandardMaterial({ color: '#1e1b4b', roughness: 0.65 })),
+      );
+      daisBackdrop.position.set(0, 2.7, -2.6);
+      daisGroup.add(daisBackdrop);
+
+      const prosceniumBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.8, 0.48, 0.45)), daisDeckWoodMat);
+      prosceniumBeam.position.set(0, 4.88, -1.8);
+      daisGroup.add(prosceniumBeam);
+
+      // Puppet marionettes on the elevated dais stage
+      [-1.2, 0, 1.2].forEach((xOff, idx) => {
+        const puppetColor = idx === 0 ? '#f43f5e' : idx === 1 ? '#fbbf24' : '#38bdf8';
+        const puppetBody = new THREE.Mesh(
+          trackGeo(new THREE.ConeGeometry(0.28, 0.9, 8)),
+          trackMat(new THREE.MeshStandardMaterial({ color: puppetColor, roughness: 0.45 })),
+        );
+        puppetBody.position.set(xOff, 1.82, -1.2);
+        const puppetHead = new THREE.Mesh(
+          trackGeo(new THREE.SphereGeometry(0.2, 10, 10)),
+          puppetGoldMat,
+        );
+        puppetHead.position.set(xOff, 2.36, -1.2);
+        daisGroup.add(puppetBody, puppetHead);
+      });
+
+      // Puppet Show Signboard
+      const puppetSign = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(6.2, 1.35, 0.26)),
+        trackMat(
+          new THREE.MeshStandardMaterial({
+            color: '#ffffff',
+            map: textures.puppetSignMap,
+            emissive: new THREE.Color('#f59e0b'),
+            emissiveMap: textures.puppetSignMap,
+            emissiveIntensity: 0.9,
+            roughness: 0.32,
+          }),
+        ),
+      );
+      puppetSign.position.set(0, 5.65, -1.8);
+      daisGroup.add(puppetSign);
+
+      tagClickable(daisGroup, 'spot-puppet-show', clickables);
+      scene.add(daisGroup);
+
+      addLarge3DMarker(
+        'spot-puppet-show',
+        'Puppet Show',
+        'puppet',
+        daisPt.x,
+        1.42,
+        daisPt.z,
+        '#e11d48',
+        1.3,
+        13.5,
+      );
+    }
+
+    // 4 Colorful Illuminated Food Stalls MOVED BEHIND onto Courtyard Ground
+    const stallCenterPt = pxToLocal(380, 290);
     const awningColors = ['#ef4444', '#f59e0b', '#10b981', '#0ea5e9'];
     const stallOffsets: Array<[number, number, number]> = [
-      [-5.2, -5.8, 0],
-      [2.2, -5.8, 0],
-      [-5.2, 5.8, Math.PI],
-      [2.2, 5.8, Math.PI],
+      [-3.8, -5.4, 0],
+      [2.6, -5.4, 0],
+      [-3.8, 5.4, Math.PI],
+      [2.6, 5.4, Math.PI],
     ];
     stallOffsets.forEach(([ox, oz, rotY], idx) => {
       const stall = new THREE.Group();
-      stall.position.set(stallCenterX + ox, 0.15, ycz + oz);
+      stall.position.set(stallCenterPt.x + ox, 0.15, stallCenterPt.z + oz);
       stall.rotation.y = rotY;
 
       const booth = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(4.8, 2.45, 3.0)),
+        trackGeo(new THREE.BoxGeometry(4.4, 2.45, 2.8)),
         trackMat(new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.5 })),
       );
       booth.position.y = 1.22;
       booth.castShadow = castShadow;
       stall.add(booth);
 
-      const windowStrip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.0, 0.9, 0.16)), truckGlowMat);
-      windowStrip.position.set(0, 1.38, 1.52);
+      const windowStrip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.6, 0.9, 0.16)), truckGlowMat);
+      windowStrip.position.set(0, 1.38, 1.42);
       stall.add(windowStrip);
 
       const awning = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(5.2, 0.58, 3.8)),
+        trackGeo(new THREE.BoxGeometry(4.8, 0.58, 3.6)),
         trackMat(new THREE.MeshStandardMaterial({ color: awningColors[idx], roughness: 0.45 })),
       );
       awning.position.set(0, 2.68, 0.25);
@@ -1481,7 +1746,7 @@ export function buildCampusWorld(
     });
 
     const foodSignMesh = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(7.2, 1.65, 0.3)),
+      trackGeo(new THREE.BoxGeometry(6.8, 1.55, 0.3)),
       trackMat(
         new THREE.MeshStandardMaterial({
           color: '#ffffff',
@@ -1493,18 +1758,18 @@ export function buildCampusWorld(
         }),
       ),
     );
-    foodSignMesh.position.set(stallCenterX, 4.4, ycz - 7.8);
+    foodSignMesh.position.set(stallCenterPt.x, 4.4, stallCenterPt.z - 7.5);
     tagClickable(foodSignMesh, 'spot-food-stalls', clickables);
     scene.add(foodSignMesh);
 
-    // Marker 1 of 7: Food Stalls (Old Block houses Food Stalls & Food Truck Buses)
+    // Food Stalls marker
     addLarge3DMarker(
       'spot-food-stalls',
       'Food Stalls',
       'food',
-      (yardMinX + yardMaxX) / 2 + 4,
+      stallCenterPt.x,
       0.2,
-      ycz,
+      stallCenterPt.z,
       '#f97316',
       1.1,
       15.5,
@@ -1592,17 +1857,114 @@ export function buildCampusWorld(
     tagClickable(group, 'spot-registration-desk', clickables);
     scene.add(group);
 
-    addLarge3DMarker(
-      'spot-registration-desk',
-      'Registration Desk',
-      'service',
-      cx - 2.4,
-      deckH,
-      cz + 1.2,
-      '#f59e0b',
-      1.35,
-      20.5,
+    if (initialRouteMode !== 'blue') {
+      addLarge3DMarker(
+        'spot-registration-desk',
+        'Registration Desk',
+        'service',
+        cx - 2.4,
+        deckH,
+        cz + 1.2,
+        '#f59e0b',
+        1.35,
+        20.5,
+      );
+    }
+  }
+
+  // --- Blue Route Registration Desk (Pathway Between Stage Show and Dark Room Wing) ---
+  {
+    const blueRegPt = pxToLocal(674, 542);
+    const blueRegGroup = new THREE.Group();
+    blueRegGroup.position.set(blueRegPt.x, 0.12, blueRegPt.z);
+
+    const blueCanopyMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#1d4ed8',
+        emissive: new THREE.Color('#1e40af'),
+        emissiveIntensity: 0.35,
+        roughness: 0.38,
+      }),
     );
+    const kioskFrameMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.28, metalness: 0.55 }),
+    );
+    const counterMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.4 }),
+    );
+
+    // Kiosk floor base
+    const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.6, 0.16, 5.2)), kioskFrameMat);
+    plinth.position.y = 0.08;
+    plinth.receiveShadow = true;
+    blueRegGroup.add(plinth);
+
+    // 4 Corner Aluminum posts
+    [-2.8, 2.8].forEach((xOff) => {
+      [-2.1, 2.1].forEach((zOff) => {
+        const post = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.12, 3.4, 8)), kioskFrameMat);
+        post.position.set(xOff, 1.7, zOff);
+        post.castShadow = castShadow;
+        blueRegGroup.add(post);
+      });
+    });
+
+    // Canopy Roof
+    const canopyRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(4.6, 1.5, 4)), blueCanopyMat);
+    canopyRoof.position.y = 4.15;
+    canopyRoof.rotation.y = Math.PI / 4;
+    canopyRoof.castShadow = castShadow;
+    blueRegGroup.add(canopyRoof);
+
+    // Front Check-in Counters
+    const frontCounter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.2, 1.1, 1.1)), counterMat);
+    frontCounter.position.set(0, 0.65, 1.2);
+    frontCounter.castShadow = castShadow;
+    blueRegGroup.add(frontCounter);
+
+    // Tablets / Laptops on counter
+    [-1.5, 0, 1.5].forEach((xOff) => {
+      const laptop = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.7, 0.08, 0.5)),
+        trackMat(new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.2, metalness: 0.8 })),
+      );
+      laptop.position.set(xOff, 1.24, 1.2);
+      blueRegGroup.add(laptop);
+    });
+
+    // Blue Registration Signboard
+    const signMesh = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(5.6, 1.35, 0.22)),
+      trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#ffffff',
+          map: textures.blueRegSignMap,
+          emissive: new THREE.Color('#38bdf8'),
+          emissiveMap: textures.blueRegSignMap,
+          emissiveIntensity: 0.9,
+          roughness: 0.3,
+        }),
+      ),
+    );
+    signMesh.position.set(0, 3.25, 2.15);
+    blueRegGroup.add(signMesh);
+
+    tagClickable(blueRegGroup, 'spot-registration-desk-blue', clickables);
+    scene.add(blueRegGroup);
+
+    if (initialRouteMode === 'blue') {
+      addLarge3DMarker(
+        'spot-registration-desk-blue',
+        'Registration Desk',
+        'service',
+        blueRegPt.x,
+        0.18,
+        blueRegPt.z,
+        '#2563eb',
+        1.4,
+        18.0,
+      );
+    }
   }
 
   // --- Straight Academic Blocks B, C, D & New Block (G, front-right of Old Block) ---
@@ -1650,7 +2012,6 @@ export function buildCampusWorld(
     const bambooMidX = (GARDEN_UPPER_BAMBOO_BOUNDS.minX + GARDEN_UPPER_BAMBOO_BOUNDS.maxX) / 2;
     const bambooMidZ = (GARDEN_UPPER_BAMBOO_BOUNDS.minZ + GARDEN_UPPER_BAMBOO_BOUNDS.maxZ) / 2;
     const artWalkPt = WALK_NODES.artWalk.local;
-    const artGardenEntryPt = WALK_NODES.artGardenNorth.local;
 
     // Dedicated Gallery Lighting Pools along the full Yoga Pavilion -> Garden Entrance -> Bamboo Forest walk
     const galleryLightR = new THREE.PointLight('#f472b6', 38, 42, 1.4);
@@ -1665,41 +2026,7 @@ export function buildCampusWorld(
     galleryLightBamboo.position.set(bambooMidX, 6.4, bambooMidZ);
     registerNightLight(galleryLightBamboo, 38);
 
-    // Overhead illuminated Art Gallery Archways spanning ENTIRE right path from Yoga Pavilion to Bamboo Garden Entrance
-    const archConfigs: Array<{ x: number; z: number; rotY: number; halfSpan: number }> = [
-      // Right path beside Yoga Pavilion (North-South walk)
-      { x: yR, z: yMidZ + 8.0, rotY: 0, halfSpan: 3.1 },
-      { x: yR, z: yMidZ + 0.5, rotY: 0, halfSpan: 3.1 },
-      { x: yR, z: yMidZ - 7.0, rotY: 0, halfSpan: 3.1 },
-      { x: yR, z: yNorthZ + 2.2, rotY: 0, halfSpan: 3.1 },
-      // Continuous North corridor from Yoga Pavilion corner all the way to Bamboo Garden Entrance
-      { x: pxToLocal(1414, 362).x, z: yNorthZ, rotY: Math.PI / 2, halfSpan: 2.35 },
-      { x: pxToLocal(1365, 362).x, z: yNorthZ, rotY: Math.PI / 2, halfSpan: 2.35 },
-      { x: pxToLocal(1316, 362).x, z: yNorthZ, rotY: Math.PI / 2, halfSpan: 2.35 },
-      { x: pxToLocal(1264, 362).x, z: yNorthZ, rotY: Math.PI / 2, halfSpan: 2.35 },
-      { x: pxToLocal(1212, 362).x, z: yNorthZ, rotY: Math.PI / 2, halfSpan: 2.35 },
-      { x: pxToLocal(1160, 362).x, z: yNorthZ, rotY: Math.PI / 2, halfSpan: 2.35 },
-      { x: pxToLocal(1108, 362).x, z: yNorthZ, rotY: Math.PI / 2, halfSpan: 2.35 },
-      // Garden Entrance Archway leading directly into the Bamboo Forest Art Gallery Walk
-      { x: artGardenEntryPt.x, z: artGardenEntryPt.z - 0.35, rotY: 0, halfSpan: 3.1 },
-    ];
-    archConfigs.forEach(({ x, z, rotY, halfSpan }) => {
-      const arch = new THREE.Group();
-      arch.position.set(x, 0.08, z);
-      arch.rotation.y = rotY;
-      [-halfSpan, halfSpan].forEach((px) => {
-        const pillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 3.9, 0.28)), galleryArchMat);
-        pillar.position.set(px, 1.95, 0);
-        arch.add(pillar);
-      });
-      const beam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(halfSpan * 2 + 0.4, 0.28, 0.34)), galleryArchMat);
-      beam.position.set(0, 3.95, 0);
-      const glowBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(halfSpan * 2 - 0.4, 0.14, 0.42)), galleryNeonMat);
-      glowBar.position.set(0, 3.76, 0);
-      arch.add(beam, glowBar);
-      tagClickable(arch, 'spot-art-gallery', clickables);
-      scene.add(arch);
-    });
+    // Overhead walk-through gate arches starting from Yoga Pavilion right path through the north corridor removed per user request.
 
     const bambooEaselCoords: Array<[number, number, number]> = [
       [bambooMidX - 3.6, bambooMidZ - 6.0, Math.PI / 2],
@@ -2141,56 +2468,583 @@ export function buildCampusWorld(
     tagClickable(pitchGroup, 'spot-ensemble', clickables);
     scene.add(pitchGroup);
 
-    // Zephyr 2026 Ensemble Festival Main Stage (cleanly alongside West edge of Football Field)
+    // Zephyr 2026 Ensemble Festival Main Stage (centered right at midfield of Football Field, facing East +X toward Main Gate)
     const sb = stageZone.boundsLocal;
-    const sw = sb.maxX - sb.minX;
-    const sd = sb.maxZ - sb.minZ;
+    const sw = 22.0; // Stage front width (spans North-South along World Z once rotated +90 deg)
+    const sd = 12.0; // Stage depth (spans East-West along World X once rotated +90 deg)
     const scx = (sb.minX + sb.maxX) / 2;
     const scz = (sb.minZ + sb.maxZ) / 2;
 
     const stageGroup = new THREE.Group();
-    const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(sw, 1.25, sd)), darkMetalMat);
-    deck.position.set(scx, 0.625, scz);
+    stageGroup.position.set(scx, 0.20, scz); // Grounded flush on turf top (y = 0.20)
+    stageGroup.rotation.y = Math.PI / 2; // Rotate local +Z front (thrust, stairs, marquee) to face East (+X, Main Gate)
+
+    const aluminumTrussMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#cbd5e1',
+        roughness: 0.26,
+        metalness: 0.85,
+      }),
+    );
+    const stageSkirtMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#0b101d',
+        roughness: 0.92,
+        metalness: 0.05,
+      }),
+    );
+    const stageFloorMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#1e2433',
+        roughness: 0.54,
+        metalness: 0.10,
+      }),
+    );
+    const stageCanopyMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#111827',
+        roughness: 0.86,
+        metalness: 0.08,
+      }),
+    );
+    const speakerBoxMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#11131a',
+        roughness: 0.78,
+        metalness: 0.14,
+      }),
+    );
+    const brassCymbalMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#fbbf24',
+        roughness: 0.18,
+        metalness: 0.88,
+      }),
+    );
+    const amberLedMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#fef08a',
+        emissive: new THREE.Color('#f59e0b'),
+        emissiveIntensity: 1.55,
+        roughness: 0.2,
+      }),
+    );
+    const cyanLedMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#e0f2fe',
+        emissive: new THREE.Color('#38bdf8'),
+        emissiveIntensity: 1.45,
+        roughness: 0.2,
+      }),
+    );
+    const magentaLedMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#fae8ff',
+        emissive: new THREE.Color('#e879f9'),
+        emissiveIntensity: 1.5,
+        roughness: 0.2,
+      }),
+    );
+
+    const deckH = 1.75; // Top of deck at y = 1.97 (relative y = 1.87)
+
+    // 1. Grounded Substructure Pad, Pleated Skirting, Scaffolding Legs & Main Performance Deck
+    const baseMat = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(sw + 1.4, 0.10, sd + 1.4)),
+      stageSkirtMat,
+    );
+    baseMat.position.set(0, 0.05, 0);
+    baseMat.receiveShadow = true;
+    stageGroup.add(baseMat);
+
+    const skirt = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(sw - 0.5, deckH - 0.1, sd - 0.5)),
+      stageSkirtMat,
+    );
+    skirt.position.set(0, (deckH - 0.1) / 2, 0);
+    skirt.castShadow = castShadow;
+    skirt.receiveShadow = true;
+    stageGroup.add(skirt);
+
+    const deck = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(sw + 0.3, 0.24, sd + 0.3)),
+      stageFloorMat,
+    );
+    deck.position.set(0, deckH, 0);
     deck.castShadow = castShadow;
     deck.receiveShadow = true;
     stageGroup.add(deck);
 
+    // Front & side illuminated amber stage apron trim
+    const frontApronTrim = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(sw + 0.38, 0.14, 0.16)),
+      amberLedMat,
+    );
+    frontApronTrim.position.set(0, deckH, sd / 2 + 0.16);
+    stageGroup.add(frontApronTrim);
+
+    // 2. Central Front Thrust Runway / Catwalk (+Z toward midfield audience)
+    const thrustW = 5.6;
+    const thrustD = 4.8;
+    const thrustCenterZ = sd / 2 + thrustD / 2;
+
+    const thrustSkirt = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(thrustW - 0.4, deckH - 0.1, thrustD - 0.2)),
+      stageSkirtMat,
+    );
+    thrustSkirt.position.set(0, (deckH - 0.1) / 2, thrustCenterZ);
+    thrustSkirt.castShadow = castShadow;
+    thrustSkirt.receiveShadow = true;
+    stageGroup.add(thrustSkirt);
+
+    const thrustDeck = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(thrustW, 0.24, thrustD)),
+      stageFloorMat,
+    );
+    thrustDeck.position.set(0, deckH, thrustCenterZ);
+    thrustDeck.castShadow = castShadow;
+    thrustDeck.receiveShadow = true;
+    stageGroup.add(thrustDeck);
+
+    // Thrust perimeter neon runner bars
+    const thrustFrontTrim = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(thrustW + 0.12, 0.14, 0.14)),
+      cyanLedMat,
+    );
+    thrustFrontTrim.position.set(0, deckH, sd / 2 + thrustD + 0.02);
+    stageGroup.add(thrustFrontTrim);
+    [-1, 1].forEach((side) => {
+      const sideTrim = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.14, 0.14, thrustD)),
+        cyanLedMat,
+      );
+      sideTrim.position.set(side * (thrustW / 2 + 0.02), deckH, thrustCenterZ);
+      stageGroup.add(sideTrim);
+    });
+
+    // 3. Twin Stepped Front Staircases with Handrails flanking the Thrust Runway
+    const stairStepCount = 5;
+    const stairRun = 2.6;
+    const stairW = 2.4;
+    const stepH = deckH / stairStepCount;
+    const stepD = stairRun / stairStepCount;
+    [-1, 1].forEach((side) => {
+      const sx = side * (thrustW / 2 + 2.3);
+      for (let s = 0; s < stairStepCount; s++) {
+        const hTop = (stairStepCount - s) * stepH;
+        const stepZ = sd / 2 + 0.15 + (s + 0.5) * stepD;
+        const tread = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(stairW, hTop, stepD + 0.02)),
+          stageFloorMat,
+        );
+        tread.position.set(sx, hTop / 2, stepZ);
+        tread.castShadow = castShadow;
+        tread.receiveShadow = true;
+        stageGroup.add(tread);
+
+        const nosing = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(stairW + 0.04, 0.06, 0.07)),
+          amberLedMat,
+        );
+        nosing.position.set(sx, hTop + 0.01, stepZ + stepD / 2);
+        stageGroup.add(nosing);
+      }
+
+      // Stair handrails
+      [-stairW / 2 + 0.08, stairW / 2 - 0.08].forEach((hxOff) => {
+        const postTop = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 0.95, 8)),
+          aluminumTrussMat,
+        );
+        postTop.position.set(sx + hxOff, deckH + 0.47, sd / 2 + 0.25);
+        const postBot = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 0.95, 8)),
+          aluminumTrussMat,
+        );
+        postBot.position.set(sx + hxOff, stepH + 0.47, sd / 2 + stairRun);
+        const railLen = Math.hypot(stairRun - 0.25, deckH - stepH);
+        const railAngle = Math.atan2(deckH - stepH, stairRun - 0.25);
+        const rail = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.045, 0.045, railLen, 8)),
+          aluminumTrussMat,
+        );
+        rail.position.set(
+          sx + hxOff,
+          (deckH + stepH) / 2 + 0.92,
+          sd / 2 + 0.25 + (stairRun - 0.25) / 2,
+        );
+        rail.rotation.x = Math.PI / 2 + railAngle;
+        stageGroup.add(postTop, postBot, rail);
+      });
+    });
+
+    // 4. Upstage Elevated Band/Drum Riser + Live Performance Gear (Drums, Synth, Amps, Mics, Wedge Monitors)
+    const deckTopY = deckH + 0.12;
+    const riserH = 0.56;
+    const riser = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(7.6, riserH, 3.2)),
+      stageSkirtMat,
+    );
+    riser.position.set(0, deckTopY + riserH / 2, -2.1);
+    riser.castShadow = castShadow;
+    riser.receiveShadow = true;
+    stageGroup.add(riser);
+
+    const riserTop = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(7.7, 0.08, 3.3)),
+      stageFloorMat,
+    );
+    riserTop.position.set(0, deckTopY + riserH, -2.1);
+    stageGroup.add(riserTop);
+
+    const riserTrim = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(7.72, 0.08, 0.09)),
+      magentaLedMat,
+    );
+    riserTrim.position.set(0, deckTopY + riserH, -0.45);
+    stageGroup.add(riserTrim);
+
+    const riserTopY = deckTopY + riserH + 0.04;
+    // Drum Kit on Riser Center
+    const kick = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.55, 0.55, 0.58, 18)),
+      speakerBoxMat,
+    );
+    kick.rotation.x = Math.PI / 2;
+    kick.position.set(0, riserTopY + 0.55, -2.0);
+    const kickHead = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.49, 0.49, 0.60, 18)),
+      trackMat(new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.4 })),
+    );
+    kickHead.rotation.x = Math.PI / 2;
+    kickHead.position.set(0, riserTopY + 0.55, -2.0);
+    stageGroup.add(kick, kickHead);
+
+    [-0.95, 0.95].forEach((cxOff) => {
+      const stand = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.03, 0.04, 1.45, 8)),
+        aluminumTrussMat,
+      );
+      stand.position.set(cxOff, riserTopY + 0.72, -1.9);
+      const cymbal = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.42, 0.44, 0.03, 18)),
+        brassCymbalMat,
+      );
+      cymbal.position.set(cxOff, riserTopY + 1.46, -1.9);
+      cymbal.rotation.x = 0.22;
+      stageGroup.add(stand, cymbal);
+    });
+
+    // Keyboard / Synth Stand Stage-Right & Guitar Amps
+    const synthStand = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(2.1, 0.92, 0.65)),
+      darkMetalMat,
+    );
+    synthStand.position.set(5.4, deckTopY + 0.46, -0.8);
+    const synthKeys = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(2.2, 0.14, 0.55)),
+      trackMat(new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.3 })),
+    );
+    synthKeys.position.set(5.4, deckTopY + 0.96, -0.8);
+    stageGroup.add(synthStand, synthKeys);
+
+    [-6.6, 6.6].forEach((ax) => {
+      const amp = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(1.5, 1.4, 0.85)),
+        speakerBoxMat,
+      );
+      amp.position.set(ax, deckTopY + 0.7, -2.8);
+      stageGroup.add(amp);
+    });
+
+    // 3 Vocal Mic Stands (front center on thrust runway + left + right)
+    [
+      [0, sd / 2 + thrustD - 1.1],
+      [-4.2, sd / 2 - 1.6],
+      [4.2, sd / 2 - 1.6],
+    ].forEach(([mx, mz]) => {
+      const micBase = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.24, 0.26, 0.06, 12)),
+        darkMetalMat,
+      );
+      micBase.position.set(mx, deckTopY + 0.03, mz);
+      const micPole = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.025, 0.03, 1.55, 8)),
+        aluminumTrussMat,
+      );
+      micPole.position.set(mx, deckTopY + 0.8, mz);
+      const micHead = new THREE.Mesh(
+        trackGeo(new THREE.SphereGeometry(0.075, 10, 8)),
+        aluminumTrussMat,
+      );
+      micHead.position.set(mx, deckTopY + 1.58, mz);
+      stageGroup.add(micBase, micPole, micHead);
+    });
+
+    // 5 Angled Stage Floor Wedge Monitors along front lip
+    [-7.2, -3.6, 0, 3.6, 7.2].forEach((wx) => {
+      const wedge = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.95, 0.36, 0.56)),
+        speakerBoxMat,
+      );
+      const wz = wx === 0 ? sd / 2 + thrustD - 0.55 : sd / 2 - 0.65;
+      wedge.position.set(wx, deckTopY + 0.16, wz);
+      wedge.rotation.x = -0.42;
+      stageGroup.add(wedge);
+    });
+
+    // Side & Back Safety Guardrails along Stage Perimeter
+    const railH = 1.0;
+    const backRail = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(sw, 0.08, 0.08)),
+      aluminumTrussMat,
+    );
+    backRail.position.set(0, deckTopY + railH, -sd / 2 + 0.15);
+    stageGroup.add(backRail);
+    [-1, 1].forEach((side) => {
+      const sideRail = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.08, 0.08, sd - 0.4)),
+        aluminumTrussMat,
+      );
+      sideRail.position.set(side * (sw / 2 - 0.15), deckTopY + railH, 0);
+      stageGroup.add(sideRail);
+    });
+
+    // 5. Proscenium Box-Truss Columns, Overhead Rigging Grid & Outrigger Speaker Wings
+    const trussTopY = 9.75;
+    const trussH = trussTopY - deckTopY;
+    const trussColCoords: Array<[number, number]> = [
+      [-sw / 2 + 0.65, sd / 2 - 0.65],
+      [sw / 2 - 0.65, sd / 2 - 0.65],
+      [-sw / 2 + 0.65, 0],
+      [sw / 2 - 0.65, 0],
+      [-sw / 2 + 0.65, -sd / 2 + 0.65],
+      [sw / 2 - 0.65, -sd / 2 + 0.65],
+    ];
+    const chordGeo = trackGeo(new THREE.CylinderGeometry(0.075, 0.075, trussH, 8));
+    const trussCollarGeo = trackGeo(new THREE.BoxGeometry(0.76, 0.12, 0.76));
+    trussColCoords.forEach(([tx, tz]) => {
+      const tower = new THREE.Group();
+      tower.position.set(tx, deckTopY, tz);
+      [
+        [-0.28, -0.28],
+        [0.28, -0.28],
+        [-0.28, 0.28],
+        [0.28, 0.28],
+      ].forEach(([ox, oz]) => {
+        const chord = new THREE.Mesh(chordGeo, aluminumTrussMat);
+        chord.position.set(ox, trussH / 2, oz);
+        chord.castShadow = castShadow;
+        tower.add(chord);
+      });
+      for (let ry = 1.2; ry < trussH; ry += 1.6) {
+        const collar = new THREE.Mesh(trussCollarGeo, aluminumTrussMat);
+        collar.position.y = ry;
+        tower.add(collar);
+      }
+      stageGroup.add(tower);
+    });
+
+    // Horizontal Overhead Cross-Trusses & Outrigger Wings
+    [sd / 2 - 0.65, 0.2, -sd / 2 + 0.65].forEach((tz, idx) => {
+      const spanW = idx === 0 ? sw + 4.4 : sw - 0.4;
+      const beam = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(spanW, 0.56, 0.56)),
+        aluminumTrussMat,
+      );
+      beam.position.set(0, trussTopY - 0.28, tz);
+      beam.castShadow = castShadow;
+      stageGroup.add(beam);
+    });
+    [-sw / 2 + 0.65, sw / 2 - 0.65].forEach((tx) => {
+      const sideBeam = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.56, 0.56, sd - 0.4)),
+        aluminumTrussMat,
+      );
+      sideBeam.position.set(tx, trussTopY - 0.28, 0);
+      stageGroup.add(sideBeam);
+    });
+
+    // 6. Pitched / Gabled Festival Roof Canopy + Front Marquee Crest
+    const roofW = sw + 2.2;
+    const roofD = sd + 1.8;
+    const roofRidgeRise = 2.15;
+    const roofPeakY = trussTopY + roofRidgeRise; // ~11.30 above turf
+
+    const gableShape = new THREE.Shape();
+    gableShape.moveTo(-roofW / 2, 0);
+    gableShape.lineTo(0, roofRidgeRise);
+    gableShape.lineTo(roofW / 2, 0);
+    gableShape.lineTo(roofW / 2 - 0.35, -0.35);
+    gableShape.lineTo(0, roofRidgeRise - 0.32);
+    gableShape.lineTo(-roofW / 2 + 0.35, -0.35);
+    gableShape.closePath();
+
+    const canopyGeo = trackGeo(
+      new THREE.ExtrudeGeometry(gableShape, {
+        depth: roofD,
+        bevelEnabled: false,
+      }),
+    );
+    canopyGeo.translate(0, 0, -roofD / 2);
+    const canopyRoof = new THREE.Mesh(canopyGeo, stageCanopyMat);
+    canopyRoof.position.set(0, trussTopY + 0.15, 0);
+    canopyRoof.castShadow = castShadow;
+    canopyRoof.receiveShadow = true;
+    stageGroup.add(canopyRoof);
+
+    // Glowing roof valance & Front Marquee Banner
+    const valanceMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#31105f',
+        emissive: new THREE.Color('#7c3aed'),
+        emissiveIntensity: 0.45,
+        roughness: 0.4,
+      }),
+    );
+    const roofValance = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(roofW + 0.2, 0.42, 0.20)),
+      valanceMat,
+    );
+    roofValance.position.set(0, trussTopY - 0.12, roofD / 2 + 0.04);
+    stageGroup.add(roofValance);
+
+    const marqueeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        map: textures.stageBackdropMap,
+        emissive: new THREE.Color('#c084fc'),
+        emissiveMap: textures.stageBackdropMap,
+        emissiveIntensity: 0.95,
+        roughness: 0.28,
+      }),
+    );
+    const topMarquee = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(10.6, 1.15, 0.24)),
+      marqueeMat,
+    );
+    topMarquee.position.set(0, trussTopY + 0.72, roofD / 2 + 0.14);
+    stageGroup.add(topMarquee);
+
+    // 7. Giant Backstage LED Wall + Twin Angled Side IMAG LED Wings
     const backdropMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: '#ffffff',
         map: textures.stageBackdropMap,
         emissive: new THREE.Color('#c084fc'),
         emissiveMap: textures.stageBackdropMap,
-        emissiveIntensity: 1.05,
-        roughness: 0.3,
+        emissiveIntensity: 1.15,
+        roughness: 0.28,
       }),
     );
-    const backdrop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 5.6, sd - 2.0)), backdropMat);
-    backdrop.position.set(sb.minX + 0.55, 3.95, scz);
-    backdrop.castShadow = castShadow;
+    const ledFrame = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(15.2, 6.2, 0.42)),
+      darkMetalMat,
+    );
+    ledFrame.position.set(0, deckTopY + 3.6, -sd / 2 + 0.85);
+    ledFrame.castShadow = castShadow;
+    stageGroup.add(ledFrame);
+
+    const backdrop = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(14.5, 5.6)),
+      backdropMat,
+    );
+    backdrop.position.set(0, deckTopY + 3.6, -sd / 2 + 1.09);
     stageGroup.add(backdrop);
 
-    const trussGeo = trackGeo(new THREE.BoxGeometry(0.45, 7.0, 0.45));
-    [
-      [sb.minX + 0.45, sb.minZ + 0.7],
-      [sb.minX + 0.45, sb.maxZ - 0.7],
-      [sb.maxX - 0.45, sb.minZ + 0.7],
-      [sb.maxX - 0.45, sb.maxZ - 0.7],
-    ].forEach(([tx, tz]) => {
-      const tr = new THREE.Mesh(trussGeo, darkMetalMat);
-      tr.position.set(tx, 3.5, tz);
-      stageGroup.add(tr);
-    });
-    const canopy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(sw + 0.5, 0.38, sd + 0.5)), darkMetalMat);
-    canopy.position.set(scx, 7.1, scz);
-    canopy.castShadow = castShadow;
-    stageGroup.add(canopy);
+    // Side IMAG LED screens flanking the proscenium wings (grounded on truss towers)
+    [-1, 1].forEach((side) => {
+      const wing = new THREE.Group();
+      wing.position.set(side * (sw / 2 + 2.3), 0, sd / 2 - 1.1);
+      wing.rotation.y = -side * 0.28;
 
-    [-4.8, 0, 4.8].forEach((zOff) => {
-      const cone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(2.6, 7.8, 16, 1, true)), stageSpotMat);
-      cone.position.set(sb.maxX + 1.0, 3.7, scz + zOff);
-      cone.rotation.z = 0.25;
-      stageGroup.add(cone);
+      const wingBase = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(3.7, 0.18, 1.3)),
+        stageSkirtMat,
+      );
+      wingBase.position.y = 0.09;
+      wingBase.receiveShadow = true;
+      wing.add(wingBase);
+
+      const wingPostH = deckTopY + 5.5;
+      [-1.4, 1.4].forEach((px) => {
+        const wPost = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.24, wingPostH, 0.24)),
+          aluminumTrussMat,
+        );
+        wPost.position.set(px, wingPostH / 2, 0);
+        wPost.castShadow = castShadow;
+        wing.add(wPost);
+      });
+
+      const wFrame = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(3.4, 4.6, 0.36)),
+        darkMetalMat,
+      );
+      wFrame.position.y = deckTopY + 3.2;
+      wFrame.castShadow = castShadow;
+      const wScreen = new THREE.Mesh(
+        trackGeo(new THREE.PlaneGeometry(3.0, 4.1)),
+        backdropMat,
+      );
+      wScreen.position.set(0, deckTopY + 3.2, 0.20);
+      wing.add(wFrame, wScreen);
+      stageGroup.add(wing);
+    });
+
+    // 8. Hanging Line-Array Speaker Clusters & Ground Subwoofer Stacks
+    [-1, 1].forEach((side) => {
+      const arrayX = side * (sw / 2 + 0.55);
+      const arrayZ = sd / 2 - 0.65;
+      for (let c = 0; c < 5; c++) {
+        const cab = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(1.35, 0.42, 0.92)),
+          speakerBoxMat,
+        );
+        cab.position.set(arrayX, trussTopY - 1.1 - c * 0.46, arrayZ + c * 0.08);
+        cab.rotation.x = 0.08 + c * 0.07;
+        stageGroup.add(cab);
+      }
+
+      // Grounded Twin Subwoofer Cabinets flanking stage front
+      const subX = side * (sw / 2 - 1.6);
+      const subZ = sd / 2 + 1.35;
+      const subStack = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(2.1, 1.55, 1.25)),
+        speakerBoxMat,
+      );
+      subStack.position.set(subX, 0.775, subZ);
+      subStack.castShadow = castShadow;
+      stageGroup.add(subStack);
+    });
+
+    // 9. Overhead PAR-Can Spotlight Fixtures & Downward Volumetric Stage Beams
+    const spotXOffsets = [-7.8, -5.2, -2.6, 0, 2.6, 5.2, 7.8];
+    spotXOffsets.forEach((lx, idx) => {
+      const lensMat = idx % 3 === 0 ? magentaLedMat : idx % 3 === 1 ? cyanLedMat : amberLedMat;
+      const can = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 0.45, 10)),
+        darkMetalMat,
+      );
+      can.position.set(lx, trussTopY - 0.68, sd / 2 - 0.65);
+      can.rotation.x = 0.35;
+      const lens = new THREE.Mesh(
+        trackGeo(new THREE.CircleGeometry(0.18, 10)),
+        lensMat,
+      );
+      lens.position.set(lx, trussTopY - 0.88, sd / 2 - 0.74);
+      lens.rotation.x = Math.PI / 2 + 0.35;
+      stageGroup.add(can, lens);
+
+      if (idx % 2 === 1) {
+        const beamCone = new THREE.Mesh(
+          trackGeo(new THREE.ConeGeometry(1.45, 6.2, 16, 1, true)),
+          stageSpotMat,
+        );
+        beamCone.position.set(lx, deckTopY + 3.4, sd / 2 - 1.8);
+        beamCone.rotation.x = 0.28;
+        stageGroup.add(beamCone);
+      }
     });
 
     tagClickable(stageGroup, 'spot-ensemble', clickables);
@@ -2198,14 +3052,16 @@ export function buildCampusWorld(
 
     addLarge3DMarker(
       'spot-ensemble',
-      'Ensemble Festival',
+      'Mime Show',
       'show',
       pitchCX,
-      0.2,
+      0.20 + roofPeakY + 0.1,
       pitchCZ,
       '#a855f7',
       1.8,
-      16.0,
+      6.4,
+      undefined,
+      true,
     );
   }
 
@@ -2676,7 +3532,7 @@ export function buildCampusWorld(
   }
 
   // ---------------------------------------------------------------------------
-  // 9b. 3D Car Area & Parked Cars Along South Outer Driveway (Buses Removed)
+  // 9b. 3D Dispersal Area Along South Outer Driveway (Zero Parked Cars)
   // ---------------------------------------------------------------------------
   {
     const carAreaGroup = new THREE.Group();
@@ -2700,7 +3556,7 @@ export function buildCampusWorld(
     bayPad.receiveShadow = true;
     carAreaGroup.add(bayPad);
 
-    const carXCoords = [
+    const baySlotXs = [
       WALK_NODES.southCorner.local.x + 10,
       WALK_NODES.southCorner.local.x + 21,
       WALK_NODES.s2.local.x - 16,
@@ -2713,130 +3569,31 @@ export function buildCampusWorld(
       WALK_NODES.s1.local.x + 11,
     ];
 
-    const carColors = [
-      '#f8fafc',
-      '#2563eb',
-      '#dc2626',
-      '#94a3b8',
-      '#1e293b',
-      '#059669',
-      '#e2e8f0',
-      '#0284c7',
-      '#b91c1c',
-      '#475569',
-    ];
-    const carGlassMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.14, metalness: 0.72 }),
-    );
-    const carTireMat = trackMat(new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.88 }));
-    const carRimMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.25, metalness: 0.85 }),
-    );
-    const carHeadlightMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#fef9c3',
-        emissive: new THREE.Color('#fde047'),
-        emissiveIntensity: 1.5,
-      }),
-    );
-    const carTaillightMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#fca5a5',
-        emissive: new THREE.Color('#ef4444'),
-        emissiveIntensity: 1.35,
-      }),
-    );
-
-    const carWheelGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.42, 0.3, 14));
-    carWheelGeo.rotateX(Math.PI / 2);
-    const carHubGeo = trackGeo(new THREE.CylinderGeometry(0.22, 0.22, 0.34, 12));
-    carHubGeo.rotateX(Math.PI / 2);
-
-    carXCoords.forEach((cx, idx) => {
-      // Painted parking slot divider beside each car
+    baySlotXs.forEach((cx) => {
       const slotStripe = new THREE.Mesh(
         trackGeo(new THREE.BoxGeometry(0.18, 0.03, 7.2)),
         bayLineMat,
       );
       slotStripe.position.set(cx - 4.4, 0.125, carZ);
       carAreaGroup.add(slotStripe);
-
-      const car = new THREE.Group();
-      car.position.set(cx, 0.12, carZ);
-      car.rotation.y = idx % 2 === 0 ? -Math.PI / 2 : Math.PI / 2;
-
-      const paintMat = trackMat(
-        new THREE.MeshStandardMaterial({
-          color: carColors[idx % carColors.length],
-          roughness: 0.28,
-          metalness: 0.42,
-        }),
-      );
-
-      // Lower chassis body
-      const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.7, 0.88, 2.08)), paintMat);
-      body.position.y = 0.72;
-      body.castShadow = castShadow;
-      car.add(body);
-
-      // Upper cabin
-      const cabin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.55, 0.72, 1.82)), paintMat);
-      cabin.position.set(-0.2, 1.46, 0);
-      cabin.castShadow = castShadow;
-      car.add(cabin);
-
-      // Front & rear windshields + side glass band
-      const frontGlass = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.6, 1.68)), carGlassMat);
-      frontGlass.position.set(1.06, 1.44, 0);
-      frontGlass.rotation.z = -0.35;
-      car.add(frontGlass);
-
-      const sideGlass = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.1, 0.48, 1.86)), carGlassMat);
-      sideGlass.position.set(-0.2, 1.44, 0);
-      car.add(sideGlass);
-
-      // Headlights & taillights
-      [-0.72, 0.72].forEach((lz) => {
-        const hl = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.1, 0.22, 0.36)), carHeadlightMat);
-        hl.position.set(2.36, 0.76, lz);
-        car.add(hl);
-
-        const tl = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.1, 0.22, 0.36)), carTaillightMat);
-        tl.position.set(-2.36, 0.76, lz);
-        car.add(tl);
-      });
-
-      // 4 wheels
-      [
-        [-1.45, 1.02],
-        [1.45, 1.02],
-        [-1.45, -1.02],
-        [1.45, -1.02],
-      ].forEach(([wx, wz]) => {
-        const tire = new THREE.Mesh(carWheelGeo, carTireMat);
-        tire.position.set(wx, 0.42, wz);
-        const hub = new THREE.Mesh(carHubGeo, carRimMat);
-        hub.position.set(wx, 0.42, wz);
-        car.add(tire, hub);
-      });
-
-      carAreaGroup.add(car);
     });
 
     tagClickable(carAreaGroup, 'spot-parking', clickables);
     scene.add(carAreaGroup);
 
-    addLarge3DMarker(
-      'spot-parking',
-      'Parking',
-      'parking',
-      bayCX,
-      0.14,
-      carZ,
-      '#0ea5e9',
-      1.2,
-      9.5,
-    );
+    if (initialRouteMode !== 'blue') {
+      addLarge3DMarker(
+        'spot-parking',
+        'Dispersal Area',
+        'parking',
+        bayCX,
+        0.14,
+        carZ,
+        '#0ea5e9',
+        1.2,
+        9.5,
+      );
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -2932,9 +3689,10 @@ export function buildCampusWorld(
       yBase?: number;
       speed?: number;
     }> = [
-      // Old Block Courtyard (Food Stalls & Food Trucks & Front Exit)
-      { ax: WALK_NODES.Ain.local.x - 6, az: WALK_NODES.Ain.local.z - 2.2, bx: WALK_NODES.Ain.local.x + 5, bz: WALK_NODES.Ain.local.z + 2.2 },
-      { ax: WALK_NODES.Ayard.local.x + 5, az: WALK_NODES.Ayard.local.z - 2.4, bx: WALK_NODES.Ain.local.x - 4, bz: WALK_NODES.Ain.local.z + 1.8 },
+      // Old Block Courtyard (Food Stalls, Elevated Puppet Show Platform, Food Trucks & Front Exit)
+      { ax: WALK_NODES.Ain.local.x - 4, az: WALK_NODES.Ain.local.z - 2.0, bx: WALK_NODES.Ain.local.x + 5, bz: WALK_NODES.Ain.local.z + 2.0 },
+      { ax: WALK_NODES.puppetStage.local.x + 4, az: WALK_NODES.puppetStage.local.z - 2.4, bx: WALK_NODES.Ain.local.x - 3, bz: WALK_NODES.Ain.local.z + 1.8 },
+      { ax: WALK_NODES.Ayard.local.x + 3, az: WALK_NODES.Ayard.local.z - 2.2, bx: WALK_NODES.puppetStage.local.x - 4, bz: WALK_NODES.puppetStage.local.z + 1.8 },
       { ax: WALK_NODES.Ain.local.x, az: WALK_NODES.Ain.local.z + 4, bx: WALK_NODES.Afront.local.x, bz: WALK_NODES.oldFrontAve.local.z },
       { ax: WALK_NODES.Aent.local.x, az: WALK_NODES.Aent.local.z - 3.0, bx: WALK_NODES.Aent.local.x, bz: WALK_NODES.cementN.local.z + 3.0 },
       // Basketball Court (Thrift Store)
@@ -2942,11 +3700,12 @@ export function buildCampusWorld(
       { ax: WALK_NODES.thriftEnt.local.x - 3, az: WALK_NODES.thriftEnt.local.z - 9.0, bx: WALK_NODES.thriftEnt.local.x + 9, bz: WALK_NODES.thriftEnt.local.z - 8.0, yBase: 0.24 },
       { ax: WALK_NODES.thriftEnt.local.x + 15, az: WALK_NODES.thriftEnt.local.z - 7.5, bx: WALK_NODES.thriftEnt.local.x + 4, bz: WALK_NODES.thriftEnt.local.z - 9.5, yBase: 0.24 },
       { ax: WALK_NODES.thriftEnt.local.x - 8, az: WALK_NODES.thriftEnt.local.z + 0.6, bx: WALK_NODES.thriftEnt.local.x + 12, bz: WALK_NODES.thriftEnt.local.z - 0.6 },
-      // Gray Simulation Plaza & Widened Old-New Block Simulation Pathway
-      { ax: cementCX - 20, az: cementCZ - 3.5, bx: cementCX - 6, bz: cementCZ + 3.2 },
-      { ax: cementCX - 8, az: cementCZ + 4.4, bx: cementCX + 10, bz: cementCZ - 2.5 },
+      // Gray Plaza (Simulation Area West + Live Music East) & Widened Old-New Block Simulation Pathway
+      { ax: WALK_NODES.simMid.local.x - 9, az: cementCZ + 2.5, bx: WALK_NODES.simMid.local.x + 7, bz: cementCZ + 4.8 },
+      { ax: WALK_NODES.liveMusicMid.local.x - 6, az: cementCZ + 2.8, bx: WALK_NODES.liveMusicMid.local.x + 8, bz: cementCZ + 4.6 },
       { ax: WALK_NODES.oldFrontAve.local.x + 2, az: WALK_NODES.simPathway.local.z - 1.2, bx: WALK_NODES.oldRightAve.local.x + 4, bz: WALK_NODES.simPathway.local.z + 1.2 },
       { ax: WALK_NODES.oldRightAve.local.x + 4, az: WALK_NODES.oldRightAve.local.z - 1.2, bx: WALK_NODES.Cent.local.x - 4, bz: WALK_NODES.Cent.local.z + 1.2 },
+      { ax: WALK_NODES.newCorner.local.x, az: WALK_NODES.newDrop.local.z + 4, bx: WALK_NODES.Gent.local.x, bz: WALK_NODES.Gent.local.z },
       // Abitlan Garden & Dark Room Wing Pathway
       { ax: gCX - 14, az: CENTRAL_GARDEN_BOUNDS.minZ - 2.2, bx: gCX + 6, bz: CENTRAL_GARDEN_BOUNDS.minZ - 2.0 },
       { ax: gCX + 10, az: WALK_NODES.gsBC.local.z + 1.2, bx: gCX - 10, bz: WALK_NODES.gsBC.local.z - 1.2 },
@@ -2957,11 +3716,11 @@ export function buildCampusWorld(
       { ax: yR + 1.2, az: yMidZ + 7, bx: yR - 0.4, bz: yNorthZ + 2 },
       { ax: WALK_NODES.artWalk.local.x, az: yNorthZ - 1.0, bx: yR + 2, bz: yNorthZ + 1.0 },
       { ax: WALK_NODES.artWalk.local.x - 4, az: WALK_NODES.artGardenNorth.local.z, bx: WALK_NODES.artWalk.local.x + 4, bz: WALK_NODES.artGardenNorth.local.z + 1.5 },
-      // Ensemble Festival (Football Field, Right-Side Entry & Stage Crowd)
-      { ax: pitchCX - 14, az: pitchCZ - 9, bx: pitchCX - 4, bz: pitchCZ + 4, yBase: 0.22 },
-      { ax: pitchCX - 10, az: pitchCZ + 9, bx: pitchCX + 4, bz: pitchCZ - 5, yBase: 0.22 },
-      { ax: pitchCX - 2, az: pitchCZ - 7, bx: pitchCX + 12, bz: pitchCZ + 7, yBase: 0.22 },
-      { ax: pitchCX + 6, az: pitchCZ + 10, bx: pitchCX + 16, bz: pitchCZ - 8, yBase: 0.22 },
+      // Ensemble Festival (Audience gathering East in front of Midfield Stage facing Main Gate + flanks)
+      { ax: pitchCX + 12.5, az: pitchCZ - 11, bx: pitchCX + 18.5, bz: pitchCZ - 2, yBase: 0.22 },
+      { ax: pitchCX + 13.0, az: pitchCZ + 2, bx: pitchCX + 19.0, bz: pitchCZ + 11, yBase: 0.22 },
+      { ax: pitchCX + 6.5, az: pitchCZ - 18, bx: pitchCX + 15.0, bz: pitchCZ - 14, yBase: 0.22 },
+      { ax: pitchCX + 6.5, az: pitchCZ + 14, bx: pitchCX + 15.0, bz: pitchCZ + 18, yBase: 0.22 },
       { ax: WALK_NODES.pitchE.local.x, az: WALK_NODES.pitchE.local.z - 8, bx: WALK_NODES.fc.local.x, bz: WALK_NODES.fc.local.z + 4 },
       { ax: WALK_NODES.gate.local.x - 2, az: WALK_NODES.gate.local.z - 2, bx: WALK_NODES.pitchE.local.x + 2, bz: WALK_NODES.pitchE.local.z + 2 },
     ];
@@ -2994,12 +3753,28 @@ export function buildCampusWorld(
   const routeGroup = new THREE.Group();
   routeGroup.renderOrder = 8;
   scene.add(routeGroup);
+  const isBlueRouteMode = initialRouteMode === 'blue';
+  const isRedRouteMode = initialRouteMode === 'red';
+  const defaultRouteBorder = isBlueRouteMode ? '#020617' : isRedRouteMode ? '#450a0a' : '#052e16';
+  const defaultRouteColor = isBlueRouteMode ? '#2563eb' : isRedRouteMode ? '#ef4444' : '#22c55e';
+  const defaultRouteEmissive = isBlueRouteMode ? '#1d4ed8' : isRedRouteMode ? '#dc2626' : '#16a34a';
+  const defaultRouteHalo = isBlueRouteMode ? '#38bdf8' : isRedRouteMode ? '#fca5a5' : '#86efac';
+  const defaultRoutePulse = isBlueRouteMode ? '#93c5fd' : isRedRouteMode ? '#fee2e2' : '#bbf7d0';
+
+  const routeBorderMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: defaultRouteBorder,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }),
+  );
   const routeRibbonMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#38bdf8',
-      emissive: new THREE.Color('#0284c7'),
-      emissiveIntensity: 2.0,
-      roughness: 0.2,
+      color: defaultRouteColor,
+      emissive: new THREE.Color(defaultRouteEmissive),
+      emissiveIntensity: 2.1,
+      roughness: 0.16,
       toneMapped: false,
       polygonOffset: true,
       polygonOffsetFactor: -4,
@@ -3008,9 +3783,9 @@ export function buildCampusWorld(
   );
   const routeHaloMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#bae6fd',
+      color: defaultRouteHalo,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.82,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -3,
@@ -3019,7 +3794,7 @@ export function buildCampusWorld(
   );
   const routePulseMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#ffffff',
+      color: defaultRoutePulse,
     }),
   );
 
@@ -3065,10 +3840,10 @@ export function buildCampusWorld(
         ? routeRibbonMat
         : trackMatLocal(
             new THREE.MeshStandardMaterial({
-              color: colorHex ?? '#0ea5e9',
-              emissive: new THREE.Color(colorHex ?? '#0284c7'),
-              emissiveIntensity: currentTheme === 'day' ? 0.72 : 1.9,
-              roughness: 0.2,
+              color: colorHex ?? defaultRouteColor,
+              emissive: new THREE.Color(colorHex ?? defaultRouteEmissive),
+              emissiveIntensity: currentTheme === 'day' ? 1.05 : 2.1,
+              roughness: 0.18,
               toneMapped: false,
               polygonOffset: true,
               polygonOffsetFactor: -4,
@@ -3079,9 +3854,9 @@ export function buildCampusWorld(
         ? routeHaloMat
         : trackMatLocal(
             new THREE.MeshBasicMaterial({
-              color: haloHex ?? colorHex ?? '#bae6fd',
+              color: haloHex ?? colorHex ?? defaultRouteHalo,
               transparent: true,
-              opacity: currentTheme === 'day' ? 0.35 : 0.65,
+              opacity: currentTheme === 'day' ? 0.65 : 0.85,
               depthWrite: false,
               polygonOffset: true,
               polygonOffsetFactor: -3,
@@ -3125,43 +3900,58 @@ export function buildCampusWorld(
         dirVec.set(dx, dy, dz).normalize();
         const quat = new THREE.Quaternion().setFromUnitVectors(xAxis, dirVec);
 
-        const haloGeo = new THREE.BoxGeometry(len3d + 0.7, 0.12, 2.6);
+        // Dark forest-green contrast underlay prevents bright green path from blending into grass or light stone
+        const borderGeo = new THREE.BoxGeometry(len3d + 1.0, 0.14, 3.25);
+        dynamicRouteDisposables.push(borderGeo);
+        const border = new THREE.Mesh(borderGeo, routeBorderMat);
+        border.position.set(cx, cy + 0.15, cz);
+        border.quaternion.copy(quat);
+        border.renderOrder = 7;
+        border.frustumCulled = false;
+        routeGroup.add(border);
+
+        const haloGeo = new THREE.BoxGeometry(len3d + 0.75, 0.18, 2.55);
         dynamicRouteDisposables.push(haloGeo);
         const halo = new THREE.Mesh(haloGeo, haloMat);
-        halo.position.set(cx, cy + 0.18, cz);
+        halo.position.set(cx, cy + 0.23, cz);
         halo.quaternion.copy(quat);
         halo.renderOrder = 8;
         halo.frustumCulled = false;
         routeGroup.add(halo);
 
-        const coreGeo = new THREE.BoxGeometry(len3d + 0.5, 0.2, 1.56);
+        const coreGeo = new THREE.BoxGeometry(len3d + 0.55, 0.34, 1.82);
         dynamicRouteDisposables.push(coreGeo);
         const core = new THREE.Mesh(coreGeo, ribbonMat);
-        core.position.set(cx, cy + 0.28, cz);
+        core.position.set(cx, cy + 0.35, cz);
         core.quaternion.copy(quat);
         core.renderOrder = 9;
         core.frustumCulled = false;
         routeGroup.add(core);
       }
 
-      const jointGeo = new THREE.CylinderGeometry(0.9, 0.9, 0.2, 14);
-      dynamicRouteDisposables.push(jointGeo);
+      const jointBorderGeo = new THREE.CylinderGeometry(1.62, 1.62, 0.14, 14);
+      const jointGeo = new THREE.CylinderGeometry(0.92, 0.92, 0.34, 14);
+      dynamicRouteDisposables.push(jointBorderGeo, jointGeo);
       points.forEach((pt) => {
         const yPt = getRouteSurfaceY(pt.x, pt.z) + routeIdx * 0.03;
+        const jb = new THREE.Mesh(jointBorderGeo, routeBorderMat);
+        jb.position.set(pt.x, yPt + 0.15, pt.z);
+        jb.renderOrder = 7;
+        jb.frustumCulled = false;
         const j = new THREE.Mesh(jointGeo, ribbonMat);
-        j.position.set(pt.x, yPt + 0.28, pt.z);
+        j.position.set(pt.x, yPt + 0.35, pt.z);
         j.renderOrder = 9;
         j.frustumCulled = false;
-        routeGroup.add(j);
+        routeGroup.add(jb, j);
       });
 
       const beads: THREE.Mesh[] = [];
-      const beadGeo = new THREE.SphereGeometry(0.54, 10, 10);
+      const beadGeo = new THREE.SphereGeometry(0.62, 10, 10);
       dynamicRouteDisposables.push(beadGeo);
       const beadCount = Math.max(4, Math.min(10, Math.floor(totalLength / 18)));
       for (let i = 0; i < beadCount; i++) {
         const bead = new THREE.Mesh(beadGeo, routePulseMat);
-        bead.position.y = 0.78 + routeIdx * 0.03;
+        bead.position.y = 0.86 + routeIdx * 0.03;
         bead.renderOrder = 10;
         bead.frustumCulled = false;
         routeGroup.add(bead);
@@ -3170,11 +3960,11 @@ export function buildCampusWorld(
 
       const destPt = targetLocal ?? points[points.length - 1];
       const destY = getRouteSurfaceY(destPt.x, destPt.z);
-      const destRingGeo = new THREE.RingGeometry(2.6, 3.8, 32);
+      const destRingGeo = new THREE.RingGeometry(2.6, 4.0, 32);
       destRingGeo.rotateX(-Math.PI / 2);
       dynamicRouteDisposables.push(destRingGeo);
       const destPulseRing = new THREE.Mesh(destRingGeo, ribbonMat);
-      destPulseRing.position.set(destPt.x, destY + 0.36 + routeIdx * 0.03, destPt.z);
+      destPulseRing.position.set(destPt.x, destY + 0.42 + routeIdx * 0.03, destPt.z);
       destPulseRing.renderOrder = 9;
       destPulseRing.frustumCulled = false;
       routeGroup.add(destPulseRing);
@@ -3406,9 +4196,9 @@ export function buildCampusWorld(
 
   const accDiscMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#00f5d4',
+      color: '#22c55e',
       transparent: true,
-      opacity: 0.16,
+      opacity: 0.20,
       depthWrite: false,
     }),
   );
@@ -3419,9 +4209,9 @@ export function buildCampusWorld(
 
   const accRingMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#00f5d4',
+      color: '#4ade80',
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.95,
       depthWrite: false,
     }),
   );
@@ -3432,73 +4222,141 @@ export function buildCampusWorld(
 
   const pulseWaveMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#38bdf8',
+      color: '#4ade80',
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.90,
       depthWrite: false,
     }),
   );
-  const pulseWave = new THREE.Mesh(trackGeo(new THREE.RingGeometry(2.8, 3.8, 32)), pulseWaveMat);
+  const pulseWave = new THREE.Mesh(trackGeo(new THREE.RingGeometry(2.8, 3.9, 32)), pulseWaveMat);
   pulseWave.rotation.x = -Math.PI / 2;
   pulseWave.position.y = 0.2;
   gpsGroup.add(pulseWave);
 
-  const neonCyanMat = trackMat(
+  const isBlueBeacon = initialRouteMode === 'blue';
+  const isRedBeacon = initialRouteMode === 'red';
+  const beaconNeonColor = isBlueBeacon ? '#2563eb' : isRedBeacon ? '#ef4444' : '#22c55e';
+  const beaconNeonEmissive = isBlueBeacon ? '#1d4ed8' : isRedBeacon ? '#dc2626' : '#22c55e';
+  const beaconMintColor = isBlueBeacon ? '#38bdf8' : isRedBeacon ? '#fca5a5' : '#86efac';
+  const beaconMintEmissive = isBlueBeacon ? '#0284c7' : isRedBeacon ? '#b91c1c' : '#4ade80';
+  const beaconContrastColor = isBlueBeacon ? '#030712' : isRedBeacon ? '#450a0a' : '#052e16';
+  const beaconBeamColor = isBlueBeacon ? '#2563eb' : isRedBeacon ? '#ef4444' : '#22c55e';
+  const beaconPulseColor = isBlueBeacon ? '#60a5fa' : isRedBeacon ? '#f87171' : '#4ade80';
+
+  const neonGreenMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#00f5d4',
-      emissive: new THREE.Color('#00f5d4'),
-      emissiveIntensity: 1.85,
-      roughness: 0.12,
+      color: beaconNeonColor,
+      emissive: new THREE.Color(beaconNeonEmissive),
+      emissiveIntensity: 2.2,
+      roughness: 0.14,
+      toneMapped: false,
     }),
   );
-  const gpsWhiteMat = trackMat(
+  const mintGreenMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      emissive: new THREE.Color('#e0f2fe'),
-      emissiveIntensity: 1.25,
-      roughness: 0.15,
+      color: beaconMintColor,
+      emissive: new THREE.Color(beaconMintEmissive),
+      emissiveIntensity: 2.2,
+      roughness: 0.14,
+      toneMapped: false,
+    }),
+  );
+  const gpsContrastMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: beaconContrastColor,
+      emissive: new THREE.Color(beaconContrastColor),
+      emissiveIntensity: 0.35,
+      roughness: 0.45,
+    }),
+  );
+  const greenBeamMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: beaconBeamColor,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
     }),
   );
 
-  // Circular glowing GPS pointer (clean luminous disc + white collar ring + pulsing halo)
+  // High-contrast circular GPS pointer (dark collar + vivid glowing core + tall vertical beacon)
   const gpsOuterDisc = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(2.5, 2.5, 0.36, 36)),
-    gpsWhiteMat,
+    trackGeo(new THREE.CylinderGeometry(2.9, 2.9, 0.38, 36)),
+    gpsContrastMat,
   );
-  gpsOuterDisc.position.y = 1.35;
+  gpsOuterDisc.position.y = 1.32;
   gpsOuterDisc.castShadow = castShadow;
   gpsGroup.add(gpsOuterDisc);
 
   const gpsInnerCircle = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(1.9, 1.9, 0.44, 36)),
-    neonCyanMat,
+    trackGeo(new THREE.CylinderGeometry(2.2, 2.2, 0.46, 36)),
+    neonGreenMat,
   );
-  gpsInnerCircle.position.y = 1.42;
+  gpsInnerCircle.position.y = 1.40;
   gpsGroup.add(gpsInnerCircle);
 
-  const collar = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.65, 0.26, 12, 36)), neonCyanMat);
+  const collar = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.85, 0.28, 12, 36)), mintGreenMat);
   collar.rotation.x = Math.PI / 2;
   collar.position.y = 1.45;
   gpsGroup.add(collar);
 
-  const gpsCore = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.85, 0.85, 0.5, 28)), gpsWhiteMat);
-  gpsCore.position.y = 1.48;
+  const gpsCore = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.95, 0.95, 0.56, 28)), mintGreenMat);
+  gpsCore.position.y = 1.50;
   gpsGroup.add(gpsCore);
 
-  // Always-visible X-ray circular GPS overlay so pointer shines cleanly even inside 3-storey buildings (Old Building Block)
-  const xrayTealMat = trackMat(
+  // Far-visible tall glowing beacon column + elevated spinning diamond pin above buildings
+  const gpsBeam = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.32, 0.62, 10.2, 16)),
+    greenBeamMat,
+  );
+  gpsBeam.position.y = 6.7;
+  gpsGroup.add(gpsBeam);
+
+  const gpsBeamCore = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 10.6, 12)),
+    mintGreenMat,
+  );
+  gpsBeamCore.position.y = 6.9;
+  gpsGroup.add(gpsBeamCore);
+
+  const gpsSkyDiamond = new THREE.Mesh(
+    trackGeo(new THREE.OctahedronGeometry(1.55, 0)),
+    neonGreenMat,
+  );
+  gpsSkyDiamond.position.y = 12.6;
+  gpsGroup.add(gpsSkyDiamond);
+
+  const gpsSkyOrbit = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(2.15, 0.22, 12, 32)),
+    mintGreenMat,
+  );
+  gpsSkyOrbit.rotation.x = Math.PI / 2;
+  gpsSkyOrbit.position.y = 12.6;
+  gpsGroup.add(gpsSkyOrbit);
+
+  // Always-visible X-ray circular GPS overlay so pointer shines cleanly even inside buildings
+  const xrayGreenMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#00f5d4',
+      color: beaconNeonColor,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.92,
       depthTest: false,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
   );
-  const xrayWhiteMat = trackMat(
+  const xrayContrastMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#ffffff',
+      color: beaconContrastColor,
+      transparent: true,
+      opacity: 0.95,
+      depthTest: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const xrayMintMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: beaconMintColor,
       transparent: true,
       opacity: 0.96,
       depthTest: false,
@@ -3508,34 +4366,34 @@ export function buildCampusWorld(
   );
   const xrayPulseMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#38bdf8',
+      color: beaconPulseColor,
       transparent: true,
-      opacity: 0.7,
+      opacity: 0.82,
       depthTest: false,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
   );
 
-  const xrayWhiteRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(2.15, 2.95, 40)), xrayWhiteMat);
-  xrayWhiteRing.rotation.x = -Math.PI / 2;
-  xrayWhiteRing.position.y = 1.65;
-  xrayWhiteRing.renderOrder = 30;
-  gpsGroup.add(xrayWhiteRing);
+  const xrayContrastRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(2.25, 3.15, 40)), xrayContrastMat);
+  xrayContrastRing.rotation.x = -Math.PI / 2;
+  xrayContrastRing.position.y = 1.65;
+  xrayContrastRing.renderOrder = 30;
+  gpsGroup.add(xrayContrastRing);
 
-  const xrayTealDisc = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(2.05, 36)), xrayTealMat);
-  xrayTealDisc.rotation.x = -Math.PI / 2;
-  xrayTealDisc.position.y = 1.65;
-  xrayTealDisc.renderOrder = 31;
-  gpsGroup.add(xrayTealDisc);
+  const xrayGreenDisc = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(2.2, 36)), xrayGreenMat);
+  xrayGreenDisc.rotation.x = -Math.PI / 2;
+  xrayGreenDisc.position.y = 1.65;
+  xrayGreenDisc.renderOrder = 31;
+  gpsGroup.add(xrayGreenDisc);
 
-  const xrayCenterDot = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.82, 28)), xrayWhiteMat);
-  xrayCenterDot.rotation.x = -Math.PI / 2;
-  xrayCenterDot.position.y = 1.66;
-  xrayCenterDot.renderOrder = 32;
-  gpsGroup.add(xrayCenterDot);
+  const xrayMintDot = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.9, 28)), xrayMintMat);
+  xrayMintDot.rotation.x = -Math.PI / 2;
+  xrayMintDot.position.y = 1.66;
+  xrayMintDot.renderOrder = 32;
+  gpsGroup.add(xrayMintDot);
 
-  const xrayPulseRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(2.9, 3.65, 36)), xrayPulseMat);
+  const xrayPulseRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(3.1, 3.85, 36)), xrayPulseMat);
   xrayPulseRing.rotation.x = -Math.PI / 2;
   xrayPulseRing.position.y = 1.64;
   xrayPulseRing.renderOrder = 29;
@@ -3571,14 +4429,19 @@ export function buildCampusWorld(
         gpsOuterDisc.scale.set(pulseScale, 1, pulseScale);
         gpsInnerCircle.scale.set(pulseScale, 1, pulseScale);
         collar.scale.set(pulseScale, pulseScale, 1);
-        xrayWhiteRing.scale.set(pulseScale, pulseScale, 1);
-        xrayTealDisc.scale.set(pulseScale, pulseScale, 1);
+        xrayContrastRing.scale.set(pulseScale, pulseScale, 1);
+        xrayGreenDisc.scale.set(pulseScale, pulseScale, 1);
+        const bobY = 12.6 + Math.sin(elapsed * 2.4) * 0.45;
+        gpsSkyDiamond.position.y = bobY;
+        gpsSkyDiamond.rotation.y = elapsed * 1.4;
+        gpsSkyOrbit.position.y = bobY;
+        gpsSkyOrbit.scale.set(pulseScale, pulseScale, 1);
         const p = (elapsed * 0.9) % 1;
         const s = 1 + p * 2.4;
         pulseWave.scale.set(s, s, 1);
         pulseWaveMat.opacity = (1 - p) * 0.85;
         xrayPulseRing.scale.set(s, s, 1);
-        xrayPulseMat.opacity = (1 - p) * 0.72;
+        xrayPulseMat.opacity = (1 - p) * 0.78;
       }
     },
   };
@@ -3607,8 +4470,8 @@ export function buildCampusWorld(
     const isDay = currentTheme === 'day';
     for (const track of routeTracks) {
       if (track.points.length >= 2 && track.totalLength > 0.5) {
-        track.ribbonMat.emissiveIntensity = (isDay ? 0.55 : 1.45) + wave * (isDay ? 0.45 : 1.1);
-        track.haloMat.opacity = (isDay ? 0.22 : 0.45) + wave * (isDay ? 0.24 : 0.42);
+        track.ribbonMat.emissiveIntensity = (isDay ? 0.95 : 1.75) + wave * (isDay ? 0.55 : 1.15);
+        track.haloMat.opacity = (isDay ? 0.50 : 0.62) + wave * (isDay ? 0.25 : 0.30);
         const n = track.beads.length;
         for (let b = 0; b < n; b++) {
           const progress = ((elapsed * 18) / track.totalLength + b / n) % 1;
@@ -3621,7 +4484,7 @@ export function buildCampusWorld(
               const p1 = track.points[s + 1];
               const bx = p0.x + (p1.x - p0.x) * frac;
               const bz = p0.z + (p1.z - p0.z) * frac;
-              track.beads[b].position.set(bx, getRouteSurfaceY(bx, bz) + 0.54, bz);
+              track.beads[b].position.set(bx, getRouteSurfaceY(bx, bz) + 0.62, bz);
               break;
             }
             targetDist -= segL;
@@ -3718,16 +4581,17 @@ export function buildCampusWorld(
     nightBulbMat.emissiveIntensity = isDay ? 0.08 : 2.6;
     floodHeadMat.emissiveIntensity = isDay ? 0.12 : 3.0;
     gardenLampMat.emissiveIntensity = isDay ? 0.08 : 2.65;
-    stageSpotMat.opacity = isDay ? 0.02 : 0.45;
+    stageSpotMat.opacity = isDay ? 0.02 : 0.14;
     for (const mat of festivalBulbMats) {
       mat.emissiveIntensity = isDay ? 0.1 : 2.85;
     }
 
-    routeRibbonMat.color.set(isDay ? '#0284c7' : '#38bdf8');
-    routeRibbonMat.emissive.set(isDay ? '#0369a1' : '#22d3ee');
-    routeRibbonMat.emissiveIntensity = isDay ? 0.72 : 2.35;
-    routeHaloMat.color.set(isDay ? '#38bdf8' : '#f472b6');
-    routeHaloMat.opacity = isDay ? 0.35 : 0.82;
+    routeBorderMat.color.set('#052e16');
+    routeRibbonMat.color.set(isDay ? '#22c55e' : '#4ade80');
+    routeRibbonMat.emissive.set(isDay ? '#16a34a' : '#22c55e');
+    routeRibbonMat.emissiveIntensity = isDay ? 1.05 : 2.45;
+    routeHaloMat.color.set(isDay ? '#86efac' : '#4ade80');
+    routeHaloMat.opacity = isDay ? 0.65 : 0.85;
   };
 
   const setPointMarkersVisible = (visible: boolean) => {

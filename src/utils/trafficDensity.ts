@@ -14,6 +14,7 @@ export interface VisitorTelemetrySample {
   lat: number;
   lng: number;
   accuracy?: number;
+  mode?: 'green' | 'blue';
   updatedAt: number;
 }
 
@@ -32,6 +33,8 @@ export interface EdgeTrafficSummary {
 
 export interface CampusTrafficSnapshot {
   totalActiveVisitors: number;
+  greenRouteCount: number;
+  blueRouteCount: number;
   segments: EdgeTrafficSummary[];
   hotspots: Array<{
     edgeId: string;
@@ -140,6 +143,8 @@ export function computeCampusTrafficDensity(
   }
 
   let activeOnCampus = 0;
+  let greenRouteCount = 0;
+  let blueRouteCount = 0;
 
   for (const sample of samples) {
     if (!Number.isFinite(sample.lat) || !Number.isFinite(sample.lng)) continue;
@@ -149,6 +154,11 @@ export function computeCampusTrafficDensity(
     if (!isOnCampus(localPt, 12)) continue;
 
     activeOnCampus += 1;
+    if (sample.mode === 'blue') {
+      blueRouteCount += 1;
+    } else {
+      greenRouteCount += 1;
+    }
 
     let bestEdgeId: string | null = null;
     let bestDist = Infinity;
@@ -205,6 +215,8 @@ export function computeCampusTrafficDensity(
 
   return {
     totalActiveVisitors: activeOnCampus,
+    greenRouteCount,
+    blueRouteCount,
     segments,
     hotspots,
     levelCounts,

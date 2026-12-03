@@ -119,12 +119,21 @@ test('layout has Basketball Court=Thrift Store, Gray Plaza=Simulation Area, seco
     assert.equal(overlapsCourt, false, `Path ${uId}->${vId} must NOT cut through Basketball Court`);
 
     const isOldBlockCourtyardEdge =
+      (uId === 's1' && vId === 'fc') ||
+      (uId === 'fc' && vId === 's1') ||
       (uId === 'Aent' && vId === 'Ain') ||
       (uId === 'Ain' && vId === 'Aent') ||
+      (uId === 'Ain' && vId === 'puppetStage') ||
+      (uId === 'puppetStage' && vId === 'Ain') ||
+      (uId === 'puppetStage' && vId === 'Ayard') ||
+      (uId === 'Ayard' && vId === 'puppetStage') ||
       (uId === 'Ain' && vId === 'Ayard') ||
       (uId === 'Ayard' && vId === 'Ain') ||
+      (uId === 'Ain' && vId === 'puppetStage') ||
+      (uId === 'puppetStage' && vId === 'Ain') ||
       (uId === 'Ain' && vId === 'Afront') ||
-      (uId === 'Afront' && vId === 'Ain') ||
+      (uId === 'puppetStage' && vId === 'Afront') ||
+      (uId === 'Afront' && vId === 'puppetStage') ||
       (uId === 'Afront' && vId === 'oldFrontAve') ||
       (uId === 'oldFrontAve' && vId === 'Afront');
     if (!isOldBlockCourtyardEdge) {
@@ -180,12 +189,23 @@ test('layout has Basketball Court=Thrift Store, Gray Plaza=Simulation Area, seco
   assert.equal(simPlace.category, 'exhibit');
   assert.equal(/stall/i.test(artPlace.description), false);
 
-  // Football Field & Ensemble Festival Stage + road curb setback checks (no turf clipping)
+  // Football Field & Ensemble Festival Stage + road curb setback checks (stage centered at midfield, no turf clipping)
   const pitchZone = CAMPUS_ZONES.find((z) => z.id === 'pitch')!;
   const stageZone = CAMPUS_ZONES.find((z) => z.id === 'stage')!;
+  const pitchMidX = (pitchZone.boundsLocal.minX + pitchZone.boundsLocal.maxX) / 2;
+  const pitchMidZ = (pitchZone.boundsLocal.minZ + pitchZone.boundsLocal.maxZ) / 2;
+  const stageMidX = (stageZone.boundsLocal.minX + stageZone.boundsLocal.maxX) / 2;
+  const stageMidZ = (stageZone.boundsLocal.minZ + stageZone.boundsLocal.maxZ) / 2;
   assert.ok(
-    stageZone.boundsLocal.maxX < pitchZone.boundsLocal.minX,
-    'Ensemble Festival Stage must sit cleanly outside the West touchline without cutting Football Field',
+    Math.abs(stageMidX - pitchMidX) < 0.1 && Math.abs(stageMidZ - pitchMidZ) < 0.1,
+    'Ensemble Festival Stage must be centered at the midfield of the Football Field',
+  );
+  assert.ok(
+    stageZone.boundsLocal.minX > pitchZone.boundsLocal.minX + 6 &&
+      stageZone.boundsLocal.maxX < pitchZone.boundsLocal.maxX - 6 &&
+      stageZone.boundsLocal.minZ > pitchZone.boundsLocal.minZ + 6 &&
+      stageZone.boundsLocal.maxZ < pitchZone.boundsLocal.maxZ - 6,
+    'Ensemble Festival Stage must sit cleanly inside the Football Field midfield clear of touchlines and goalposts',
   );
   for (const [uId, vId] of WALK_EDGES) {
     const u = WALK_NODES[uId].local;
@@ -208,20 +228,28 @@ test('layout has Basketball Court=Thrift Store, Gray Plaza=Simulation Area, seco
   assert.equal(CAMPUS_PLACES.some((p) => /barricad/i.test(p.description)), false);
 });
 
-test('shortest path reaches all 10 Zephyr 2026 venues including Parking, Dark Room and both Simulation Areas', () => {
+test('shortest path reaches all 15 Zephyr 2026 venues including Mime Show, Live Music, Puppet Show, Auditorium, and Dispersal Area (no New Building marker)', () => {
   const requiredNames = [
     'Food Stalls',
+    'Puppet Show',
     'Food Truck Buses',
     'Thrift Store',
+    'Live Music',
     'Simulation Area (Gray Plaza)',
     'Simulation Area (Block Pathway)',
     'Dark Room',
     'Art Gallery Walk',
     'Registration Desk',
-    'Ensemble Festival',
-    'Parking',
+    'Mime Show',
+    'Stage Show',
+    'Dispersal Area',
   ];
-  assert.equal(CAMPUS_PLACES.length, requiredNames.length, 'Expected 10 selectable Zephyr venues');
+  assert.equal(CAMPUS_PLACES.length, 15, 'Expected 15 selectable Zephyr venues');
+  assert.equal(
+    CAMPUS_PLACES.some((p) => /new building|new academic block/i.test(p.name)),
+    false,
+    'No item marker may display "New Building"',
+  );
   for (const name of requiredNames) {
     assert.ok(
       CAMPUS_PLACES.some((p) => p.name === name),
@@ -235,9 +263,9 @@ test('shortest path reaches all 10 Zephyr 2026 venues including Parking, Dark Ro
     assert.ok(route.estimatedWalkMinutes >= 1);
     assert.ok(route.campusPathLatLng.length >= 2);
     assert.equal(route.nodeSequence[0], 'gate');
-    if (place.id !== 'spot-parking') {
-      assert.equal(route.nodeSequence.includes('s1'), false, `Route to ${place.name} must not traverse car lane`);
-      assert.equal(route.nodeSequence.includes('s2'), false, `Route to ${place.name} must not traverse car lane`);
+    if (place.id !== 'spot-parking' && place.id !== 'spot-simulation-pathway' && place.id !== 'spot-dark-room') {
+      assert.equal(route.nodeSequence.includes('s1'), false, `Route to ${place.name} must not traverse dispersal bay`);
+      assert.equal(route.nodeSequence.includes('s2'), false, `Route to ${place.name} must not traverse dispersal bay`);
     }
     assert.ok(place.description.length > 12, `${place.name} must have a clear description`);
 
@@ -260,6 +288,10 @@ test('shortest path reaches all 10 Zephyr 2026 venues including Parking, Dark Ro
   const simPathRoute = findShortestCampusPath(WALK_NODES.gate.latLng, 'spot-simulation-pathway');
   assert.equal(simPathRoute.targetName, 'Simulation Area (Block Pathway)');
   assert.equal(simPathRoute.isOffCampus, false);
+
+  const auditoriumRoute = findShortestCampusPath(WALK_NODES.gate.latLng, 'spot-auditorium');
+  assert.equal(auditoriumRoute.targetName, 'Auditorium');
+  assert.equal(auditoriumRoute.entranceNodeId, 'Gent');
 });
 
 test('strict geofence accurately separates inside vs outside extended school boundary', () => {
@@ -311,10 +343,16 @@ test('findNearestCampusPlace and findUserCampusContext identify Bamboo Forest, A
   assert.equal(wetForestCtx.inGarden, true);
 
   const simNorthEdgeCtx = findUserCampusContext({
-    x: (SIMULATION_AREA_BOUNDS.minX + SIMULATION_AREA_BOUNDS.maxX) / 2,
-    z: SIMULATION_AREA_BOUNDS.minZ + 0.5,
+    x: SIMULATION_AREA_BOUNDS.minX + 4,
+    z: SIMULATION_AREA_BOUNDS.minZ + 1.2,
   });
   assert.equal(simNorthEdgeCtx.headline, 'Near Simulation Area (Gray Plaza)');
+
+  const liveMusicCtx = findUserCampusContext({
+    x: SIMULATION_AREA_BOUNDS.maxX - 4,
+    z: SIMULATION_AREA_BOUNDS.minZ + 1.2,
+  });
+  assert.equal(liveMusicCtx.headline, 'Near Live Music (Gray Plaza)');
 
   const thriftCtx = findUserCampusContext({
     x: (THRIFT_STORE_BOUNDS.minX + THRIFT_STORE_BOUNDS.maxX) / 2,
@@ -327,8 +365,8 @@ test('findNearestCampusPlace and findUserCampusContext identify Bamboo Forest, A
   assert.equal(darkCtx.headline, 'Near Dark Room');
 });
 
-test('Food Stalls supports side entrance and front exit onto widened Old-New Block pathway', () => {
-  assert.ok(isOnCampus(CAR_AREA_GATE_LOCAL, 0), 'Car Area reference sits inside campus');
+test('Food Stalls supports side entrance from Simulation Pathway and courtyard path to Puppet Show', () => {
+  assert.ok(isOnCampus(CAR_AREA_GATE_LOCAL, 0), 'Dispersal Area reference sits inside campus');
   assert.ok(isOnCampus(OLD_BLOCK_RIGHT_GATE_LOCAL, 0), 'Old Block corridor sits inside campus');
 
   const arrivalRoute = findShortestCampusPath(null, 'spot-food-stalls', { originNodeId: 's2' });
@@ -338,12 +376,16 @@ test('Food Stalls supports side entrance and front exit onto widened Old-New Blo
   assert.equal(arrivalRoute.nodeSequence.includes('Afront'), false, 'Food Stalls arrival must NOT enter via front Afront');
   assert.equal(arrivalRoute.targetName, 'Food Stalls');
 
-  const fromArtToFood = findShortestCampusPath(WALK_NODES.artWalk.latLng, 'spot-food-stalls');
-  assert.equal(fromArtToFood.nodeSequence.includes('Aent'), true);
-  assert.equal(fromArtToFood.nodeSequence.includes('Afront'), false);
+  const fromSimPathToFood = findShortestCampusPath(WALK_NODES.simPathway.latLng, 'spot-food-stalls');
+  assert.equal(fromSimPathToFood.nodeSequence.includes('Aent'), true, 'Must enter Old Block through East side Aent');
+  assert.equal(fromSimPathToFood.nodeSequence.includes('Afront'), false, 'Must NOT enter via South front Afront');
+
+  const fromFoodToPuppet = findShortestCampusPath(WALK_NODES.Ain.latLng, 'spot-puppet-show');
+  assert.equal(fromFoodToPuppet.targetName, 'Puppet Show');
+  assert.equal(fromFoodToPuppet.nodeSequence[fromFoodToPuppet.nodeSequence.length - 1], 'puppetStage');
 
   const exitToSimPath = findShortestCampusPath(null, 'spot-simulation-pathway', { originNodeId: 'Ain' });
-  assert.deepEqual(exitToSimPath.nodeSequence, ['Ain', 'Afront', 'oldFrontAve', 'simPathway']);
+  assert.deepEqual(exitToSimPath.nodeSequence, ['Ain', 'puppetStage', 'Afront', 'oldFrontAve', 'simPathway']);
 });
 
 test('event schedule chaining helper handles multi-event chaining cleanly', () => {

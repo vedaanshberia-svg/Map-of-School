@@ -4,7 +4,9 @@ import {
   AlertTriangle,
   Bot,
   Check,
+  CheckCircle2,
   ChevronDown,
+  Clock,
   Compass,
   Copy,
   Crosshair,
@@ -36,14 +38,11 @@ import {
   projectGpsToCampusWorld,
   type CampusPlace,
 } from './data/campusGeometry';
-import { CAMPUS_EVENT_SCHEDULE, recommendNextEvents } from './data/eventSchedule';
 import { useGeolocation } from './hooks/useGeolocation';
 import type { CampusTheme } from './scene/buildCampusWorld';
 import {
   findShortestCampusPath,
   findUserCampusContext,
-  localDistance,
-  projectPointOntoSegment,
   type ComputedCampusRoute,
 } from './utils/pathfinding';
 import type { CampusTrafficSnapshot } from './utils/trafficDensity';
@@ -84,15 +83,6 @@ class CampusErrorBoundary extends React.Component<
   }
 }
 
-const ART_GALLERY_NEXT_IDS = [
-  'spot-simulation',
-  'spot-thrift-store',
-  'spot-dark-room',
-  'spot-simulation-pathway',
-] as const;
-
-const BRANCH_COLORS = ['#0284c7', '#0369a1', '#2563eb', '#0891b2'];
-
 function getOrCreateTelemetrySessionId(): string {
   if (typeof window === 'undefined') return 'visitor-ssr';
   try {
@@ -113,6 +103,14 @@ function getOrCreateTelemetrySessionId(): string {
 function readPageFromLocation(): 'user' | 'admin' {
   if (typeof window === 'undefined') return 'user';
   return window.location.pathname.toLowerCase().startsWith('/admin') ? 'admin' : 'user';
+}
+
+function readRouteModeFromLocation(): 'green' | 'red' | 'blue' {
+  if (typeof window === 'undefined') return 'green';
+  const path = window.location.pathname.toLowerCase();
+  if (path.includes('-red')) return 'red';
+  if (path.includes('-blue')) return 'blue';
+  return 'green';
 }
 
 function speakText(message: string, onEnd?: () => void) {
@@ -218,6 +216,7 @@ const INITIAL_CHAT_MESSAGE: ChatMessage = {
 
 function CampusNavigatorApp() {
   const [activePage, setActivePage] = useState<'user' | 'admin'>(readPageFromLocation);
+  const [routeMode, setRouteMode] = useState<'green' | 'red' | 'blue'>(readRouteModeFromLocation);
   const [adminTraffic, setAdminTraffic] = useState<CampusTrafficSnapshot | null>(null);
   const telemetrySessionId = useMemo(() => getOrCreateTelemetrySessionId(), []);
 
@@ -237,19 +236,10 @@ function CampusNavigatorApp() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
-  const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
+  const [manualSelectedPlaceId, setManualSelectedPlaceId] = useState<string | null>(null);
   const [pathDropdownOpen, setPathDropdownOpen] = useState(false);
   const [pathToFilter, setPathToFilter] = useState('');
   const [creatorsMenuOpen, setCreatorsMenuOpen] = useState(false);
-  const [visitedPlaceIds, setVisitedPlaceIds] = useState<string[]>([]);
-  const [carAreaPreview, setCarAreaPreview] = useState(false);
-
-  // Art Gallery Walk 4-branch guided progression state (triggered only on arrival / explicit action, never pre-drawn on load)
-  const [calculatingBranchDistances, setCalculatingBranchDistances] = useState(false);
-  const [artGalleryBranchesActive, setArtGalleryBranchesActive] = useState(false);
-  const [artGalleryEntryLocal, setArtGalleryEntryLocal] = useState<{ x: number; z: number } | null>(
-    null,
-  );
 
   // Voice + Text Chatbot state
   const [aiOpen, setAiOpen] = useState(false);
@@ -270,28 +260,37 @@ function CampusNavigatorApp() {
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recordingChunksRef = useRef<Blob[]>([]);
   const recordingStopTimerRef = useRef<number | null>(null);
-  const branchCalcTimerRef = useRef<number | null>(null);
 
   const [openCampusPrompt, setOpenCampusPrompt] = useState<'confirm' | 'links' | null>(null);
-  const [copiedLinkKey, setCopiedLinkKey] = useState<'user' | 'admin' | null>(null);
+  const [copiedLinkKey, setCopiedLinkKey] = useState<'user' | 'admin' | 'red' | 'blue' | null>(null);
 
-  const navigateToPage = useCallback((page: 'user' | 'admin') => {
+  const navigateToPage = useCallback((page: 'user' | 'admin', mode: 'green' | 'red' | 'blue' = 'green') => {
     setActivePage(page);
     setSearchFocused(false);
     setPathDropdownOpen(false);
     setCreatorsMenuOpen(false);
     if (page === 'admin') {
+      setAdminTraffic(null);
       setAiOpen(false);
+    } else {
+      setRouteMode(mode);
     }
     if (typeof window !== 'undefined') {
-      const targetUrl = page === 'admin' ? '/admin' : '/campus-map';
+      let targetUrl = '/campus-map';
+      if (page === 'admin') {
+        targetUrl = '/admin';
+      } else if (mode === 'red') {
+        targetUrl = '/campus-map-red';
+      } else if (mode === 'blue') {
+        targetUrl = '/campus-map-blue';
+      }
       if (window.location.pathname !== targetUrl) {
         window.history.pushState({}, '', targetUrl);
       }
     }
   }, []);
 
-  const copyWebsiteLink = useCallback(async (kind: 'user' | 'admin', url: string) => {
+  const copyWebsiteLink = useCallback(async (kind: 'user' | 'admin' | 'red' | 'blue', url: string) => {
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(url);
@@ -308,6 +307,7 @@ function CampusNavigatorApp() {
   useEffect(() => {
     const handlePopState = () => {
       setActivePage(readPageFromLocation());
+      setRouteMode(readRouteModeFromLocation());
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -372,7 +372,7 @@ function CampusNavigatorApp() {
   const lastSpokenHeadlineRef = useRef<string | null>(null);
   const [geofenceEvent, setGeofenceEvent] = useState<'none' | 'entered' | 'left'>('none');
 
-  // User View Only: send live anonymous GPS heartbeat when on campus (Admin never pings telemetry)
+  // User View Only: send live anonymous GPS heartbeat when on campus
   useEffect(() => {
     if (activePage !== 'user' || !gpsPosition || !gpsProjection?.onCampus) return;
     let cancelled = false;
@@ -397,23 +397,25 @@ function CampusNavigatorApp() {
     };
   }, [activePage, gpsPosition, gpsProjection, telemetrySessionId]);
 
-  // Admin View Only: poll proportional walkway crowd density (Blue / Yellow / Red)
+  // Admin View Only: poll proportional walkway crowd density
   useEffect(() => {
     if (activePage !== 'admin') return;
     let cancelled = false;
-    const fetchTraffic = async () => {
+    const fetchAdminData = async () => {
       try {
-        const resp = await fetch('/api/admin/traffic', { cache: 'no-store' });
-        if (!resp.ok || cancelled) return;
-        const data = (await resp.json()) as CampusTrafficSnapshot;
-        if (!cancelled) setAdminTraffic(data);
+        const trafficResp = await fetch('/api/admin/traffic', { cache: 'no-store' });
+        if (cancelled) return;
+        if (trafficResp.ok) {
+          const data = (await trafficResp.json()) as CampusTrafficSnapshot;
+          if (!cancelled) setAdminTraffic(data);
+        }
       } catch {
-        // ignore transient network errors
+        // ignore
       }
     };
-    void fetchTraffic();
+    void fetchAdminData();
     const timer = window.setInterval(() => {
-      void fetchTraffic();
+      void fetchAdminData();
     }, 3000);
     return () => {
       cancelled = true;
@@ -444,6 +446,8 @@ function CampusNavigatorApp() {
     }
   }, [activePage, gpsProjection]);
 
+  const selectedPlaceId = manualSelectedPlaceId;
+
   const selectedPlace: CampusPlace | null = useMemo(() => {
     if (!selectedPlaceId) return null;
     return CAMPUS_PLACES.find((p) => p.id === selectedPlaceId) ?? null;
@@ -456,171 +460,23 @@ function CampusNavigatorApp() {
     if (gpsProjection?.onCampus) {
       return 'Current Position · Inside Campus';
     }
-    return 'Current Position · Main Gate';
+    return 'Current Position · Wet Garden East';
   }, [gpsProjection, userCampusContext]);
-
-  const triggerArtGalleryBranches = useCallback(
-    (entryPt?: { x: number; z: number } | null) => {
-      if (branchCalcTimerRef.current) {
-        window.clearTimeout(branchCalcTimerRef.current);
-      }
-      setSelectedPlaceId(null);
-      setArtGalleryEntryLocal(entryPt ?? WALK_NODES.artWalk.local);
-      setCalculatingBranchDistances(true);
-      branchCalcTimerRef.current = window.setTimeout(() => {
-        setCalculatingBranchDistances(false);
-        setArtGalleryBranchesActive(true);
-      }, 650);
-    },
-    [],
-  );
-
-  // Clean up branch calc & recording timers on unmount
-  useEffect(() => {
-    return () => {
-      if (branchCalcTimerRef.current) window.clearTimeout(branchCalcTimerRef.current);
-      if (recordingStopTimerRef.current) window.clearTimeout(recordingStopTimerRef.current);
-      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
-    };
-  }, []);
-
-  // Multi-event schedule chaining (stays inactive while CAMPUS_EVENT_SCHEDULE is empty)
-  const scheduledNext = useMemo(() => {
-    if (CAMPUS_EVENT_SCHEDULE.length === 0) return null;
-    const now = new Date();
-    const nowMinutes = now.getHours() * 60 + now.getMinutes();
-    const arrivedPlaceId =
-      userCampusContext && userCampusContext.distanceMeters <= 14
-        ? userCampusContext.nearestPlace.id
-        : undefined;
-    const rec = recommendNextEvents({
-      schedule: CAMPUS_EVENT_SCHEDULE,
-      currentPlaceId: arrivedPlaceId,
-      visitedPlaceIds,
-      nowMinutes,
-    });
-    return rec.events.length > 0 ? rec : null;
-  }, [userCampusContext, visitedPlaceIds]);
 
   const activeRoute = useMemo(() => {
     if (!selectedPlaceId) return null;
     const origin = gpsPosition ? { lat: gpsPosition.lat, lng: gpsPosition.lng } : null;
-    if (carAreaPreview && selectedPlaceId === 'spot-food-stalls') {
-      return findShortestCampusPath(null, selectedPlaceId, { originNodeId: 's2' });
-    }
-    if (!gpsProjection?.onCampus) {
-      return findShortestCampusPath(origin, selectedPlaceId, {
-        originNodeId: selectedPlaceId === 'spot-food-stalls' ? 's2' : 'Ain',
-      });
-    }
     return findShortestCampusPath(origin, selectedPlaceId);
-  }, [selectedPlaceId, gpsPosition, gpsProjection, carAreaPreview]);
-
-  // 4 concurrent routes from Art Gallery Walk when branches are active
-  const artBranchRoutes: ComputedCampusRoute[] = useMemo(() => {
-    if (!artGalleryBranchesActive) return [];
-    const origin =
-      gpsPosition && gpsProjection?.onCampus
-        ? { lat: gpsPosition.lat, lng: gpsPosition.lng }
-        : null;
-    return ART_GALLERY_NEXT_IDS.map((pid) =>
-      findShortestCampusPath(origin, pid, { originNodeId: 'artWalk' }),
-    );
-  }, [artGalleryBranchesActive, gpsPosition, gpsProjection]);
+  }, [selectedPlaceId, gpsPosition]);
 
   const activeRoutes: ComputedCampusRoute[] = useMemo(() => {
-    if (activeRoute) return [activeRoute];
-    if (artBranchRoutes.length > 0) return artBranchRoutes;
-    if (!selectedPlaceId && scheduledNext && scheduledNext.events.length > 0) {
-      const origin = gpsPosition ? { lat: gpsPosition.lat, lng: gpsPosition.lng } : null;
-      return scheduledNext.events.map((ev) => findShortestCampusPath(origin, ev.placeId));
-    }
-    return [];
-  }, [activeRoute, artBranchRoutes, selectedPlaceId, scheduledNext, gpsPosition]);
+    return activeRoute ? [activeRoute] : [];
+  }, [activeRoute]);
 
   const selectedPlaceIds = useMemo(
-    () => (selectedPlaceId ? [selectedPlaceId] : activeRoutes.map((r) => r.targetId)),
-    [selectedPlaceId, activeRoutes],
+    () => (selectedPlaceId ? [selectedPlaceId] : []),
+    [selectedPlaceId],
   );
-
-  // Guided GPS progression:
-  // 1) Registration Desk -> right around Yoga Pavilion to Art Gallery Walk
-  // 2) Art Gallery Walk -> Calculating distance... -> 4 concurrent branches -> lock onto chosen branch as GPS moves
-  useEffect(() => {
-    if (!gpsProjection?.onCampus) return;
-    const localPt = gpsProjection.local;
-
-    if (userCampusContext && userCampusContext.distanceMeters <= 12) {
-      const pid = userCampusContext.nearestPlace.id;
-      setVisitedPlaceIds((prev) => (prev.includes(pid) ? prev : [...prev, pid]));
-    }
-
-    if (selectedPlaceId === 'spot-registration-desk') {
-      const regPlace = CAMPUS_PLACES.find((p) => p.id === 'spot-registration-desk');
-      if (regPlace && localDistance(localPt, regPlace.local) <= 13) {
-        setSelectedPlaceId('spot-art-gallery');
-      }
-      return;
-    }
-
-    if (
-      selectedPlaceId === 'spot-art-gallery' &&
-      !artGalleryBranchesActive &&
-      !calculatingBranchDistances
-    ) {
-      const nearArtYoga = localDistance(localPt, WALK_NODES.yogaRightMid.local) <= 13;
-      const nearArtBamboo = localDistance(localPt, WALK_NODES.artGardenNorth.local) <= 13;
-      if (nearArtYoga || nearArtBamboo) {
-        triggerArtGalleryBranches(localPt);
-      }
-      return;
-    }
-
-    if (artGalleryBranchesActive && artBranchRoutes.length > 1) {
-      const entry = artGalleryEntryLocal ?? WALK_NODES.artWalk.local;
-      const movedFromArt = localDistance(localPt, entry);
-      if (movedFromArt < 6.0) return;
-
-      // Score each branch by closeness to its destination place vs other branches
-      const scored = ART_GALLERY_NEXT_IDS.map((pid) => {
-        const place = CAMPUS_PLACES.find((p) => p.id === pid);
-        if (!place) return { pid, distToDest: Infinity, distToPath: Infinity };
-        const distToDest = localDistance(localPt, place.local);
-        const route = artBranchRoutes.find((r) => r.targetId === pid);
-        let distToPath = Infinity;
-        if (route && route.campusPathLatLng.length >= 2) {
-          for (let i = 0; i < route.campusPathLatLng.length - 1; i++) {
-            const a = projectGpsToCampusWorld(
-              route.campusPathLatLng[i].lat,
-              route.campusPathLatLng[i].lng,
-            ).local;
-            const b = projectGpsToCampusWorld(
-              route.campusPathLatLng[i + 1].lat,
-              route.campusPathLatLng[i + 1].lng,
-            ).local;
-            distToPath = Math.min(distToPath, projectPointOntoSegment(localPt, a, b).distance);
-          }
-        }
-        return { pid, distToDest, distToPath };
-      }).sort((a, b) => a.distToDest - b.distToDest);
-
-      const best = scored[0];
-      const second = scored[1];
-      if (best && second && (best.distToDest <= 22 || second.distToDest - best.distToDest >= 10)) {
-        setArtGalleryBranchesActive(false);
-        setSelectedPlaceId(best.pid);
-      }
-    }
-  }, [
-    gpsProjection,
-    userCampusContext,
-    selectedPlaceId,
-    artGalleryBranchesActive,
-    calculatingBranchDistances,
-    artBranchRoutes,
-    artGalleryEntryLocal,
-    triggerArtGalleryBranches,
-  ]);
 
   const filteredPlaces = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -665,10 +521,7 @@ function CampusNavigatorApp() {
   const handleSelectPlace = useCallback(
     (placeId: string) => {
       if (placeId === 'origin-car-area') {
-        setCarAreaPreview(false);
-        setArtGalleryBranchesActive(false);
-        setCalculatingBranchDistances(false);
-        setSelectedPlaceId('spot-parking');
+        setManualSelectedPlaceId('spot-parking');
         setSearchFocused(false);
         setPathDropdownOpen(false);
         return;
@@ -678,10 +531,7 @@ function CampusNavigatorApp() {
       if (!gpsPosition && gpsStatus !== 'denied') {
         requestPreciseLocation();
       }
-      setCarAreaPreview(false);
-      setArtGalleryBranchesActive(false);
-      setCalculatingBranchDistances(false);
-      setSelectedPlaceId(match.id);
+      setManualSelectedPlaceId(match.id);
       setSearchFocused(false);
       setPathDropdownOpen(false);
       setPathToFilter('');
@@ -690,11 +540,7 @@ function CampusNavigatorApp() {
   );
 
   const handleClearRoute = useCallback(() => {
-    if (branchCalcTimerRef.current) window.clearTimeout(branchCalcTimerRef.current);
-    setCarAreaPreview(false);
-    setCalculatingBranchDistances(false);
-    setArtGalleryBranchesActive(false);
-    setSelectedPlaceId(null);
+    setManualSelectedPlaceId(null);
     setPathDropdownOpen(false);
     setPathToFilter('');
   }, []);
@@ -881,7 +727,6 @@ function CampusNavigatorApp() {
       setIsListeningVoice(true);
       recorder.start();
 
-      // Auto-stop after 9 seconds if user does not tap Mic manually
       recordingStopTimerRef.current = window.setTimeout(() => {
         if (recorder.state === 'recording') {
           recorder.stop();
@@ -999,7 +844,6 @@ function CampusNavigatorApp() {
           void sendCampusChatPrompt(latestTranscript);
           return;
         }
-        // If SpeechRecognition ended quickly (e.g. iframe block), fall back to MediaRecorder + Gemini transcription
         if (Date.now() - startedAt < 1800) {
           fellBackToRecorder = true;
           void beginVoiceRecordingFallback();
@@ -1079,7 +923,9 @@ function CampusNavigatorApp() {
   const isNight = theme === 'night';
   const isAdmin = activePage === 'admin';
   const originUrl = typeof window !== 'undefined' ? window.location.origin : '';
-  const campusMapFullUrl = `${originUrl}/campus-map`;
+  const campusMapGreenUrl = `${originUrl}/campus-map`;
+  const campusMapRedUrl = `${originUrl}/campus-map-red`;
+  const campusMapBlueUrl = `${originUrl}/campus-map-blue`;
   const adminTrafficFullUrl = `${originUrl}/admin`;
 
   return (
@@ -1087,10 +933,12 @@ function CampusNavigatorApp() {
       className="relative h-screen w-screen overflow-hidden bg-sky-50 text-slate-900 dark:bg-[#130b33] dark:text-slate-50"
       data-app-theme={theme}
       data-active-page={activePage}
+      data-route-mode={routeMode}
     >
-      {/* Primary Interactive 3D Campus Viewport (immediately visible & unobstructed) */}
+      {/* Primary Interactive 3D Campus Viewport */}
       <Campus3DCanvas
         mode={activePage}
+        routeMode={routeMode}
         theme={theme}
         gpsPosition={isAdmin ? null : gpsPosition}
         gpsProjection={isAdmin ? null : gpsProjection}
@@ -1107,10 +955,9 @@ function CampusNavigatorApp() {
         onSelectPlace={isAdmin ? () => {} : handleSelectPlace}
       />
 
-      {/* Slim Horizontal Top Bar ("Sleeping Line"): Brand + Page Switcher + Creators Dropdown + Day/Night */}
+      {/* Slim Horizontal Top Bar */}
       <header className="pointer-events-none fixed top-2.5 right-2.5 left-2.5 z-20 flex flex-col gap-1.5 sm:top-3 sm:right-4 sm:left-4">
         <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 text-slate-900 shadow-lg backdrop-blur-sm dark:border-fuchsia-400/50 dark:bg-[#14153f]/95 dark:text-slate-50">
-          {/* Brand + Live GPS Status (User Mode Only) */}
           <div className="flex min-w-0 items-center gap-2">
             <h1 className="font-display flex items-center gap-1.5 text-xs font-bold tracking-tight text-slate-900 sm:text-sm dark:text-white">
               <span className="truncate">Sanskriti The Gurukul</span>
@@ -1160,7 +1007,6 @@ function CampusNavigatorApp() {
             )}
           </div>
 
-          {/* Right Group: Page Switcher + "Know about the creators" Dropdown + Day/Night Switcher */}
           <div className="flex items-center gap-1.5">
             <nav
               aria-label="Page Switcher"
@@ -1213,6 +1059,7 @@ function CampusNavigatorApp() {
               </button>
             </nav>
 
+            {/* Creators Dropdown (positioned above search and path options) */}
             <div ref={creatorsBoxRef} className="relative">
               <button
                 type="button"
@@ -1222,7 +1069,8 @@ function CampusNavigatorApp() {
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50/90 px-2.5 py-1 text-[11px] font-bold text-amber-950 transition-colors hover:bg-amber-100 dark:border-fuchsia-400/50 dark:bg-[#22154b] dark:text-amber-200 dark:hover:bg-[#2d1b63]"
               >
                 <Users className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
-                <span>Know about the creators</span>
+                <span className="hidden sm:inline">Know about the creators</span>
+                <span className="sm:hidden">Creators</span>
                 <ChevronDown
                   className={`h-3.5 w-3.5 shrink-0 transition-transform ${
                     creatorsMenuOpen ? 'rotate-180' : ''
@@ -1233,11 +1081,11 @@ function CampusNavigatorApp() {
               {creatorsMenuOpen && (
                 <div
                   data-testid="creators-dropdown-menu"
-                  className="absolute top-full right-0 z-40 mt-1.5 w-64 rounded-xl border border-amber-200 bg-white p-3 text-slate-900 shadow-2xl dark:border-fuchsia-400/50 dark:bg-[#171645] dark:text-slate-100"
+                  className="absolute top-full right-0 z-40 mt-1.5 w-68 rounded-xl border border-amber-200 bg-white p-3 text-slate-900 shadow-2xl dark:border-fuchsia-400/50 dark:bg-[#171645] dark:text-slate-100"
                 >
                   <div className="flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-amber-800 uppercase dark:text-amber-300">
                     <GraduationCap className="h-3.5 w-3.5 shrink-0" />
-                    <span>Sanskriti Gurukul</span>
+                    <span>Sanskriti Gurukul Creators</span>
                   </div>
                   <div className="mt-2 space-y-1.5 text-xs">
                     <div className="flex items-center justify-between rounded-lg bg-amber-50/80 px-2.5 py-1.5 dark:bg-indigo-950/70">
@@ -1251,6 +1099,14 @@ function CampusNavigatorApp() {
                     <div className="flex items-center justify-between rounded-lg bg-amber-50/80 px-2.5 py-1.5 dark:bg-indigo-950/70">
                       <span className="font-bold text-slate-900 dark:text-white">
                         Vedaansh Beria
+                      </span>
+                      <span className="text-[11px] font-semibold text-amber-800 dark:text-cyan-300">
+                        Class 8
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg bg-amber-50/80 px-2.5 py-1.5 dark:bg-indigo-950/70">
+                      <span className="font-bold text-slate-900 dark:text-white">
+                        Panav Bajaj
                       </span>
                       <span className="text-[11px] font-semibold text-amber-800 dark:text-cyan-300">
                         Class 8
@@ -1304,228 +1160,220 @@ function CampusNavigatorApp() {
             className="pointer-events-auto flex w-full max-w-[780px] flex-row flex-nowrap items-center gap-1.5 sm:gap-2"
             data-testid="horizontal-nav-row"
           >
-          {/* Search Input */}
-          <div ref={searchBoxRef} className="relative min-w-0 flex-1">
-            <div className="flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 shadow-md backdrop-blur-sm sm:px-3 sm:py-2 dark:border-cyan-400/45 dark:bg-[#13173d]/95">
-              <Search className="h-3.5 w-3.5 shrink-0 text-slate-400 sm:h-4 sm:w-4 dark:text-cyan-300" />
-              <label htmlFor="campus-map-search" className="sr-only">
-                Search the Map
-              </label>
-              <input
-                id="campus-map-search"
-                type="text"
-                value={searchQuery}
-                onFocus={() => {
-                  setSearchFocused(true);
-                  if (!gpsPosition && gpsStatus !== 'denied') {
-                    requestPreciseLocation();
-                  }
-                }}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setSearchFocused(true);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && filteredPlaces.length > 0) {
-                    e.preventDefault();
-                    handleSelectPlace(filteredPlaces[0].id);
-                  }
-                }}
-                placeholder="Search (Food Stalls, Dark Room, Simulation, Parking...)"
-                className="w-full min-w-0 bg-transparent text-xs text-slate-900 placeholder-slate-400 focus:outline-none dark:text-white dark:placeholder-indigo-300/75"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear search"
-                  className="cursor-pointer rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:text-cyan-300 dark:hover:bg-violet-900/60 dark:hover:text-white"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-
-            {searchFocused && (
-              <div
-                className="absolute top-full right-0 left-0 z-30 mt-1.5 max-h-60 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xl dark:border-cyan-400/45 dark:bg-[#13173d]/95"
-                data-testid="search-results-list"
-              >
-                {filteredPlaces.length === 0 ? (
-                  <div className="px-3 py-2 text-xs text-slate-500 dark:text-indigo-200">
-                    No matching campus locations
-                  </div>
-                ) : (
-                  filteredPlaces.map((place) => (
-                    <button
-                      key={place.id}
-                      type="button"
-                      onClick={() => handleSelectPlace(place.id)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-slate-100 dark:hover:bg-violet-900/60"
-                    >
-                      <div>
-                        <div className="font-semibold text-slate-900 dark:text-white">
-                          {place.name}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-indigo-200/80">
-                          {place.buildingName}
-                        </div>
-                      </div>
-                      <span className="shrink-0 rounded-md bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-[#231854] dark:text-cyan-100">
-                        Path
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Horizontal Path Button (Side-by-Side with Search) */}
-          <div
-            ref={pathBoxRef}
-            className="relative min-w-0 flex-1 sm:max-w-[330px]"
-            data-testid="path-selector-box"
-          >
-            <button
-              type="button"
-              onClick={() => setPathDropdownOpen((prev) => !prev)}
-              data-testid="path-toggle-btn"
-              aria-expanded={pathDropdownOpen}
-              className="flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 text-left text-xs shadow-md backdrop-blur-sm transition-colors hover:border-sky-400 sm:px-3 sm:py-2 dark:border-cyan-400/45 dark:bg-[#13173d]/95 dark:text-white"
-            >
-              <span className="flex min-w-0 items-center gap-1.5">
-                <Route className="h-3.5 w-3.5 shrink-0 text-sky-600 sm:h-4 sm:w-4 dark:text-cyan-300" />
-                <span className="font-bold text-slate-900 dark:text-white">Path</span>
-                <span className="truncate text-[11px] text-slate-500 dark:text-indigo-200/85">
-                  {selectedPlace
-                    ? `→ ${selectedPlace.name}`
-                    : artGalleryBranchesActive
-                      ? '→ 4 Next Paths'
-                      : '→ Choose venue'}
-                </span>
-              </span>
-              <ChevronDown
-                className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${
-                  pathDropdownOpen ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
-
-            {pathDropdownOpen && (
-              <div
-                data-testid="path-dropdown"
-                className="absolute top-full right-0 z-30 mt-1.5 w-[min(360px,calc(100vw-1.5rem))] rounded-xl border border-slate-200 bg-white p-2.5 shadow-2xl dark:border-cyan-400/45 dark:bg-[#13173d]/95"
-              >
-                <div className="space-y-2">
-                  <div>
-                    <label
-                      htmlFor="path-from-input"
-                      className="mb-1 block text-[10px] font-bold tracking-wider text-slate-500 uppercase dark:text-indigo-300"
-                    >
-                      From (Locked GPS)
-                    </label>
-                    <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1.5 text-xs text-slate-600 dark:border-indigo-500/35 dark:bg-[#0e1233] dark:text-indigo-200">
-                      <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-indigo-300" />
-                      <input
-                        id="path-from-input"
-                        data-testid="path-from-input"
-                        type="text"
-                        value={currentPositionLabel}
-                        readOnly
-                        disabled
-                        aria-readonly="true"
-                        className="w-full cursor-not-allowed bg-transparent text-xs font-medium text-slate-700 focus:outline-none dark:text-indigo-100"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="path-to-input"
-                      className="mb-1 block text-[10px] font-bold tracking-wider text-slate-500 uppercase dark:text-indigo-300"
-                    >
-                      To (Select or Type Venue)
-                    </label>
-                    <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 dark:border-cyan-400/40 dark:bg-[#0e1233]">
-                      <Navigation className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-cyan-300" />
-                      <input
-                        id="path-to-input"
-                        data-testid="path-to-input"
-                        type="text"
-                        value={pathToFilter}
-                        onChange={(e) => setPathToFilter(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && filteredPathPlaces.length > 0) {
-                            e.preventDefault();
-                            handleSelectPlace(filteredPathPlaces[0].id);
-                          }
-                        }}
-                        placeholder="Food Stalls, Dark Room, Art Gallery..."
-                        className="w-full bg-transparent text-xs text-slate-900 placeholder-slate-400 focus:outline-none dark:text-white dark:placeholder-indigo-300/60"
-                      />
-                      {pathToFilter && (
-                        <button
-                          type="button"
-                          onClick={() => setPathToFilter('')}
-                          aria-label="Clear destination filter"
-                          className="cursor-pointer rounded p-0.5 text-slate-400 hover:text-slate-800 dark:hover:text-white"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-2 max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-indigo-900/60">
-                  {filteredPathPlaces.map((place) => (
-                    <button
-                      key={place.id}
-                      type="button"
-                      data-testid={`path-option-${place.id}`}
-                      onClick={() => handleSelectPlace(place.id)}
-                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-sky-50 dark:hover:bg-violet-900/60 ${
-                        selectedPlaceId === place.id
-                          ? 'bg-sky-50 font-bold text-sky-800 dark:bg-violet-900/70 dark:text-cyan-200'
-                          : 'text-slate-800 dark:text-slate-100'
-                      }`}
-                    >
-                      <span>{place.name}</span>
-                      <span className="text-[10px] text-slate-400 dark:text-indigo-300">
-                        {place.buildingName}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-
-                {(selectedPlaceId || artGalleryBranchesActive) && (
+            <div ref={searchBoxRef} className="relative min-w-0 flex-1">
+              <div className="flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 shadow-md backdrop-blur-sm sm:px-3 sm:py-2 dark:border-cyan-400/45 dark:bg-[#13173d]/95">
+                <Search className="h-3.5 w-3.5 shrink-0 text-slate-400 sm:h-4 sm:w-4 dark:text-cyan-300" />
+                <label htmlFor="campus-map-search" className="sr-only">
+                  Search the Map
+                </label>
+                <input
+                  id="campus-map-search"
+                  type="text"
+                  value={searchQuery}
+                  onFocus={() => {
+                    setSearchFocused(true);
+                    if (!gpsPosition && gpsStatus !== 'denied') {
+                      requestPreciseLocation();
+                    }
+                  }}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setSearchFocused(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && filteredPlaces.length > 0) {
+                      e.preventDefault();
+                      handleSelectPlace(filteredPlaces[0].id);
+                    }
+                  }}
+                  placeholder="Search (Mime Show, Live Music, Puppet Show, Auditorium...)"
+                  className="w-full min-w-0 bg-transparent text-xs text-slate-900 placeholder-slate-400 focus:outline-none dark:text-white dark:placeholder-indigo-300/75"
+                />
+                {searchQuery && (
                   <button
                     type="button"
-                    onClick={handleClearRoute}
-                    data-testid="path-clear-btn"
-                    className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-indigo-500/40 dark:bg-[#191b4c] dark:text-indigo-100 dark:hover:bg-violet-900/60"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="cursor-pointer rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:text-cyan-300 dark:hover:bg-violet-900/60 dark:hover:text-white"
                   >
                     <X className="h-3.5 w-3.5" />
-                    Clear Path
                   </button>
                 )}
               </div>
-            )}
+
+              {searchFocused && (
+                <div
+                  className="absolute top-full right-0 left-0 z-30 mt-1.5 max-h-60 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xl dark:border-cyan-400/45 dark:bg-[#13173d]/95"
+                  data-testid="search-results-list"
+                >
+                  {filteredPlaces.length === 0 ? (
+                    <div className="px-3 py-2 text-xs text-slate-500 dark:text-indigo-200">
+                      No matching campus locations
+                    </div>
+                  ) : (
+                    filteredPlaces.map((place) => (
+                      <button
+                        key={place.id}
+                        type="button"
+                        onClick={() => handleSelectPlace(place.id)}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-slate-100 dark:hover:bg-violet-900/60"
+                      >
+                        <div>
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {place.name}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-indigo-200/80">
+                            {place.buildingName}
+                          </div>
+                        </div>
+                        <span className="shrink-0 rounded-md bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-[#231854] dark:text-cyan-100">
+                          Path
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div
+              ref={pathBoxRef}
+              className="relative min-w-0 flex-1 sm:max-w-[330px]"
+              data-testid="path-selector-box"
+            >
+              <button
+                type="button"
+                onClick={() => setPathDropdownOpen((prev) => !prev)}
+                data-testid="path-toggle-btn"
+                aria-expanded={pathDropdownOpen}
+                className="flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 text-left text-xs shadow-md backdrop-blur-sm transition-colors hover:border-sky-400 sm:px-3 sm:py-2 dark:border-cyan-400/45 dark:bg-[#13173d]/95 dark:text-white"
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Route className="h-3.5 w-3.5 shrink-0 text-sky-600 sm:h-4 sm:w-4 dark:text-cyan-300" />
+                  <span className="font-bold text-slate-900 dark:text-white">Path</span>
+                  <span className="truncate text-[11px] text-slate-500 dark:text-indigo-200/85">
+                    {selectedPlace ? `→ ${selectedPlace.name}` : '→ Choose venue'}
+                  </span>
+                </span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${
+                    pathDropdownOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {pathDropdownOpen && (
+                <div
+                  data-testid="path-dropdown"
+                  className="absolute top-full right-0 z-30 mt-1.5 w-[min(360px,calc(100vw-1.5rem))] rounded-xl border border-slate-200 bg-white p-2.5 shadow-2xl dark:border-cyan-400/45 dark:bg-[#13173d]/95"
+                >
+                  <div className="space-y-2">
+                    <div>
+                      <label
+                        htmlFor="path-from-input"
+                        className="mb-1 block text-[10px] font-bold tracking-wider text-slate-500 uppercase dark:text-indigo-300"
+                      >
+                        From (Locked GPS)
+                      </label>
+                      <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1.5 text-xs text-slate-600 dark:border-indigo-500/35 dark:bg-[#0e1233] dark:text-indigo-200">
+                        <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-indigo-300" />
+                        <input
+                          id="path-from-input"
+                          data-testid="path-from-input"
+                          type="text"
+                          value={currentPositionLabel}
+                          readOnly
+                          disabled
+                          aria-readonly="true"
+                          className="w-full cursor-not-allowed bg-transparent text-xs font-medium text-slate-700 focus:outline-none dark:text-indigo-100"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="path-to-input"
+                        className="mb-1 block text-[10px] font-bold tracking-wider text-slate-500 uppercase dark:text-indigo-300"
+                      >
+                        To (Select or Type Venue)
+                      </label>
+                      <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 dark:border-cyan-400/40 dark:bg-[#0e1233]">
+                        <Navigation className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-cyan-300" />
+                        <input
+                          id="path-to-input"
+                          data-testid="path-to-input"
+                          type="text"
+                          value={pathToFilter}
+                          onChange={(e) => setPathToFilter(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && filteredPathPlaces.length > 0) {
+                              e.preventDefault();
+                              handleSelectPlace(filteredPathPlaces[0].id);
+                            }
+                          }}
+                          placeholder="Mime Show, Puppet Show, Auditorium..."
+                          className="w-full bg-transparent text-xs text-slate-900 placeholder-slate-400 focus:outline-none dark:text-white dark:placeholder-indigo-300/60"
+                        />
+                        {pathToFilter && (
+                          <button
+                            type="button"
+                            onClick={() => setPathToFilter('')}
+                            aria-label="Clear destination filter"
+                            className="cursor-pointer rounded p-0.5 text-slate-400 hover:text-slate-800 dark:hover:text-white"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-2 max-h-56 divide-y divide-slate-100 overflow-y-auto dark:divide-indigo-900/60">
+                    {filteredPathPlaces.map((place) => (
+                      <button
+                        key={place.id}
+                        type="button"
+                        data-testid={`path-option-${place.id}`}
+                        onClick={() => handleSelectPlace(place.id)}
+                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-sky-50 dark:hover:bg-violet-900/60 ${
+                          selectedPlaceId === place.id
+                            ? 'bg-sky-50 font-bold text-sky-800 dark:bg-violet-900/70 dark:text-cyan-200'
+                            : 'text-slate-800 dark:text-slate-100'
+                        }`}
+                      >
+                        <span>{place.name}</span>
+                        <span className="text-[10px] text-slate-400 dark:text-indigo-300">
+                          {place.buildingName}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {selectedPlaceId && (
+                    <button
+                      type="button"
+                      onClick={handleClearRoute}
+                      data-testid="path-clear-btn"
+                      className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-indigo-500/40 dark:bg-[#191b4c] dark:text-indigo-100 dark:hover:bg-violet-900/60"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      Clear Path
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
         )}
 
-        {/* Admin Live Traffic Legend Bar (4-Color Proportional Crowd Areas: Blue, Yellow, Brown, Red) */}
+        {/* Admin Live Traffic Legend Bar */}
         {isAdmin && (
           <div
             data-testid="admin-traffic-panel"
             className="pointer-events-auto flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 text-xs text-slate-900 shadow-lg backdrop-blur-sm sm:gap-2 sm:px-3 sm:py-2 dark:border-cyan-400/45 dark:bg-[#13173d]/95 dark:text-slate-100"
           >
             <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-              <span className="font-bold text-slate-900 dark:text-white">
-                Crowd Areas
-              </span>
+              <span className="font-bold text-slate-900 dark:text-white">Crowd Areas</span>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                 <span className="h-2.5 w-4 rounded-full bg-sky-600" />
                 Blue (Clear)
@@ -1551,46 +1399,14 @@ function CampusNavigatorApp() {
               >
                 People Tracked: {adminTraffic?.totalActiveVisitors ?? 0}
               </span>
-              {adminTraffic && adminTraffic.hotspots.length > 0 ? (
-                adminTraffic.hotspots.slice(0, 4).map((spot) => {
-                  const areaBadgeStyle =
-                    spot.level === 'red'
-                      ? 'bg-red-100 text-red-800 dark:bg-red-950/85 dark:text-red-200'
-                      : spot.level === 'brown'
-                        ? 'bg-amber-900/15 text-amber-950 border border-amber-800/30 dark:bg-amber-950/90 dark:text-amber-200 dark:border-amber-700/60'
-                        : 'bg-yellow-100 text-yellow-900 dark:bg-yellow-950/85 dark:text-yellow-200';
-                  const areaLabel =
-                    spot.level === 'red'
-                      ? 'Red Area'
-                      : spot.level === 'brown'
-                        ? 'Brown Area'
-                        : 'Yellow Area';
-                  return (
-                    <span
-                      key={spot.edgeId}
-                      data-testid={`admin-hotspot-${spot.level}`}
-                      className={`rounded-md px-2 py-0.5 font-bold ${areaBadgeStyle}`}
-                    >
-                      {areaLabel} · {spot.placeName} ({spot.visitorCount})
-                    </span>
-                  );
-                })
-              ) : (
-                <span
-                  data-testid="admin-all-clear-text"
-                  className="font-semibold text-sky-700 dark:text-sky-300"
-                >
-                  All areas Blue (Clear)
-                </span>
-              )}
             </div>
           </div>
         )}
       </header>
 
-      {/* "Open Campus Map?" Prompt & Dual Website Links Panel (/campus-map & /admin) */}
+      {/* Website Links Panel (Green, Red, Blue, Admin) */}
       {openCampusPrompt && (
-        <div className="pointer-events-auto fixed inset-x-3 top-24 z-40 mx-auto w-full max-w-md rounded-2xl border border-sky-200 bg-white/95 p-4 text-slate-900 shadow-2xl backdrop-blur-md sm:inset-x-auto sm:right-4 sm:top-16 dark:border-cyan-400/50 dark:bg-[#141642]/95 dark:text-slate-100">
+        <div className="pointer-events-auto fixed inset-x-3 top-24 z-40 mx-auto w-full max-w-lg rounded-2xl border border-sky-200 bg-white/95 p-4 text-slate-900 shadow-2xl backdrop-blur-md sm:inset-x-auto sm:right-4 sm:top-16 dark:border-cyan-400/50 dark:bg-[#141642]/95 dark:text-slate-100">
           {openCampusPrompt === 'confirm' ? (
             <div data-testid="open-campus-map-dialog">
               <div className="flex items-start justify-between gap-2">
@@ -1599,8 +1415,7 @@ function CampusNavigatorApp() {
                     Open Campus Map?
                   </h2>
                   <p className="mt-1 text-xs text-slate-600 dark:text-indigo-200">
-                    Open the visitor Campus Map page and view the separate links for both Campus Map
-                    and Admin Traffic.
+                    Open the visitor Campus Map and view separate links for Green, Red, Blue websites and Admin Traffic.
                   </p>
                 </div>
                 <button
@@ -1624,7 +1439,7 @@ function CampusNavigatorApp() {
                   type="button"
                   data-testid="confirm-open-campus-map-btn"
                   onClick={() => {
-                    navigateToPage('user');
+                    navigateToPage('user', 'green');
                     setOpenCampusPrompt('links');
                   }}
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-sky-500"
@@ -1639,10 +1454,10 @@ function CampusNavigatorApp() {
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Website Page Links
+                    Website Page Links (Green, Red, Blue &amp; Admin)
                   </h2>
                   <p className="mt-0.5 text-[11px] text-slate-500 dark:text-indigo-200/85">
-                    Two separate URLs for the Campus Map and Admin Traffic Monitor
+                    Select any map website or admin traffic dashboard URL below
                   </p>
                 </div>
                 <button
@@ -1655,50 +1470,109 @@ function CampusNavigatorApp() {
                 </button>
               </div>
 
-              <div className="rounded-xl border border-sky-200 bg-sky-50/75 p-2.5 dark:border-cyan-400/40 dark:bg-[#191d52]">
+              {/* Green Website */}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/75 p-2.5 dark:border-emerald-400/40 dark:bg-emerald-950/40">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-sky-900 dark:text-cyan-200">
-                    Campus Map (User Website)
+                  <span className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                    Campus Map (Green Website)
                   </span>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      data-testid="copy-campus-map-link-btn"
-                      onClick={() => void copyWebsiteLink('user', campusMapFullUrl)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-sky-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-sky-800 hover:bg-sky-50 dark:border-cyan-400/40 dark:bg-[#11153d] dark:text-cyan-200"
+                      onClick={() => void copyWebsiteLink('user', campusMapGreenUrl)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 dark:border-emerald-400/40 dark:bg-[#11153d] dark:text-emerald-200"
                     >
-                      {copiedLinkKey === 'user' ? (
-                        <>
-                          <Check className="h-3 w-3" />
-                          <span>Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3 w-3" />
-                          <span>Copy</span>
-                        </>
-                      )}
+                      {copiedLinkKey === 'user' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      <span>{copiedLinkKey === 'user' ? 'Copied' : 'Copy'}</span>
                     </button>
                     <a
                       href="/campus-map"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      data-testid="open-campus-map-external-link"
-                      className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-sky-500"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigateToPage('user', 'green');
+                        setOpenCampusPrompt(null);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-500"
                     >
                       <ExternalLink className="h-3 w-3" />
                       <span>Open</span>
                     </a>
                   </div>
                 </div>
-                <p
-                  data-testid="campus-map-url-text"
-                  className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-indigo-100"
-                >
-                  {campusMapFullUrl}
+                <p className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-indigo-100">
+                  {campusMapGreenUrl}
                 </p>
               </div>
 
+              {/* Red Website */}
+              <div className="rounded-xl border border-rose-200 bg-rose-50/75 p-2.5 dark:border-rose-400/40 dark:bg-rose-950/40">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-rose-900 dark:text-rose-200">
+                    Campus Map (Red Website)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void copyWebsiteLink('red', campusMapRedUrl)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-rose-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-50 dark:border-rose-400/40 dark:bg-[#11153d] dark:text-rose-200"
+                    >
+                      {copiedLinkKey === 'red' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      <span>{copiedLinkKey === 'red' ? 'Copied' : 'Copy'}</span>
+                    </button>
+                    <a
+                      href="/campus-map-red"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigateToPage('user', 'red');
+                        setOpenCampusPrompt(null);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-rose-500"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      <span>Open</span>
+                    </a>
+                  </div>
+                </div>
+                <p className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-indigo-100">
+                  {campusMapRedUrl}
+                </p>
+              </div>
+
+              {/* Blue Website */}
+              <div className="rounded-xl border border-blue-200 bg-blue-50/75 p-2.5 dark:border-blue-400/40 dark:bg-blue-950/40">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-blue-900 dark:text-blue-200">
+                    Campus Map (Blue Website)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void copyWebsiteLink('blue', campusMapBlueUrl)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-blue-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-50 dark:border-blue-400/40 dark:bg-[#11153d] dark:text-blue-200"
+                    >
+                      {copiedLinkKey === 'blue' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      <span>{copiedLinkKey === 'blue' ? 'Copied' : 'Copy'}</span>
+                    </button>
+                    <a
+                      href="/campus-map-blue"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigateToPage('user', 'blue');
+                        setOpenCampusPrompt(null);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-blue-500"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      <span>Open</span>
+                    </a>
+                  </div>
+                </div>
+                <p className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-indigo-100">
+                  {campusMapBlueUrl}
+                </p>
+              </div>
+
+              {/* Admin Traffic */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5 dark:border-fuchsia-400/40 dark:bg-[#1e174b]">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-900 dark:text-fuchsia-200">
@@ -1707,27 +1581,19 @@ function CampusNavigatorApp() {
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      data-testid="copy-admin-link-btn"
                       onClick={() => void copyWebsiteLink('admin', adminTrafficFullUrl)}
                       className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 dark:border-fuchsia-400/40 dark:bg-[#141138] dark:text-fuchsia-200"
                     >
-                      {copiedLinkKey === 'admin' ? (
-                        <>
-                          <Check className="h-3 w-3" />
-                          <span>Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3 w-3" />
-                          <span>Copy</span>
-                        </>
-                      )}
+                      {copiedLinkKey === 'admin' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      <span>{copiedLinkKey === 'admin' ? 'Copied' : 'Copy'}</span>
                     </button>
                     <a
                       href="/admin"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      data-testid="open-admin-external-link"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigateToPage('admin');
+                        setOpenCampusPrompt(null);
+                      }}
                       className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-slate-700 dark:bg-fuchsia-600 dark:hover:bg-fuchsia-500"
                     >
                       <ExternalLink className="h-3 w-3" />
@@ -1735,10 +1601,7 @@ function CampusNavigatorApp() {
                     </a>
                   </div>
                 </div>
-                <p
-                  data-testid="admin-url-text"
-                  className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-indigo-100"
-                >
+                <p className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-indigo-100">
                   {adminTrafficFullUrl}
                 </p>
               </div>
@@ -1747,71 +1610,11 @@ function CampusNavigatorApp() {
         </div>
       )}
 
-      {/* "Calculating distance..." brief banner when entering Art Gallery Walk */}
-      {!isAdmin && calculatingBranchDistances && (
-        <div
-          data-testid="calculating-distance-banner"
-          className="pointer-events-auto fixed bottom-14 left-3 z-20 rounded-xl border border-pink-300 bg-white/95 px-4 py-2.5 text-xs font-bold text-pink-900 shadow-xl sm:bottom-4 sm:left-4 dark:border-pink-400/60 dark:bg-[#171645]/95 dark:text-pink-100"
-        >
-          Finding next routes...
-        </div>
-      )}
-
-      {/* 4 Concurrent Branch Routes Card at Art Gallery Walk (Clean UI without cluttered numeric metrics) */}
-      {!isAdmin && artGalleryBranchesActive && artBranchRoutes.length > 0 && !selectedPlaceId && (
-        <section
-          aria-label="Art Gallery Next Destinations"
-          data-testid="art-branches-card"
-          className="pointer-events-auto fixed bottom-14 left-3 z-20 w-[min(420px,calc(100vw-1.5rem))] rounded-xl border border-pink-200 bg-white/95 p-3 text-slate-900 shadow-2xl sm:bottom-4 sm:left-4 dark:border-pink-400/50 dark:bg-[#161542]/95 dark:text-slate-100"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className="text-xs font-bold text-slate-900 sm:text-sm dark:text-white">
-                Next from Art Gallery Walk
-              </h2>
-              <p className="text-[11px] text-slate-500 dark:text-indigo-200/85">
-                Walk toward your chosen venue or tap one to lock its path
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleClearRoute}
-              aria-label="Close branch routes"
-              className="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-violet-900/60 dark:hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-            {artBranchRoutes.map((route, idx) => (
-              <button
-                key={route.targetId}
-                type="button"
-                data-testid={`branch-option-${route.targetId}`}
-                onClick={() => handleSelectPlace(route.targetId)}
-                className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-left text-[11px] font-semibold transition-colors hover:border-sky-400 hover:bg-sky-50 dark:border-indigo-500/35 dark:bg-[#1e1d54]/80 dark:hover:border-cyan-300"
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: BRANCH_COLORS[idx % BRANCH_COLORS.length] }}
-                  />
-                  <span className="truncate text-slate-900 dark:text-white">
-                    {route.targetName}
-                  </span>
-                </span>
-                <Navigation className="h-3 w-3 shrink-0 text-sky-600 dark:text-cyan-300" />
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Active Shortest-Path Walking Route & Description Card (User View Only, Zero Cluttered Numbers) */}
+      {/* Active Shortest-Path Walking Route Card (User View Only) */}
       {!isAdmin && activeRoute && selectedPlace && (
         <section
           aria-label="Walking Directions"
-          className="pointer-events-auto fixed bottom-14 left-3 z-20 w-[min(410px,calc(100vw-1.5rem))] rounded-xl border border-blue-200 bg-white/95 p-3 text-slate-900 shadow-2xl sm:bottom-4 sm:left-4 sm:p-3.5 dark:border-cyan-400/55 dark:bg-[#161542]/95 dark:bg-gradient-to-br dark:from-[#171947]/95 dark:to-[#271554]/95 dark:text-slate-100"
+          className="pointer-events-auto fixed bottom-14 left-3 z-20 w-[min(410px,calc(100vw-1.5rem))] rounded-xl border border-emerald-200 bg-white/95 p-3 text-slate-900 shadow-2xl sm:bottom-4 sm:left-4 sm:p-3.5 dark:border-cyan-400/55 dark:bg-[#161542]/95 dark:text-slate-100"
           data-testid="route-directions-card"
         >
           <div className="flex items-start justify-between gap-2">
@@ -1833,9 +1636,21 @@ function CampusNavigatorApp() {
             </button>
           </div>
 
-          <div className="mt-2 flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50/90 px-3 py-1.5 text-xs font-bold text-sky-800 dark:border-cyan-400/45 dark:bg-[#1f1652] dark:text-cyan-200">
-            <Navigation className="h-3.5 w-3.5 shrink-0" />
-            <span>Walking Path Shown in Blue</span>
+          <div
+            className={`mt-2 flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs font-bold ${
+              routeMode === 'red'
+                ? 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-400/50 dark:bg-rose-950/80 dark:text-rose-200'
+                : routeMode === 'blue'
+                  ? 'border-blue-300 bg-blue-50 text-blue-900 dark:border-blue-400/50 dark:bg-blue-950/80 dark:text-blue-200'
+                  : 'border-green-300 bg-green-50 text-green-900 dark:border-green-400/50 dark:bg-green-950/80 dark:text-green-200'
+            }`}
+          >
+            <span className="flex items-center gap-1.5">
+              <Navigation className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                Walking Path Shown in {routeMode.toUpperCase()}
+              </span>
+            </span>
           </div>
 
           <p
@@ -1844,34 +1659,10 @@ function CampusNavigatorApp() {
           >
             {selectedPlace.description}
           </p>
-
-          {selectedPlace.id === 'spot-registration-desk' && (
-            <button
-              type="button"
-              onClick={() => handleSelectPlace('spot-art-gallery')}
-              data-testid="next-art-gallery-btn"
-              className="mt-2.5 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-pink-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-pink-500"
-            >
-              <Navigation className="h-3.5 w-3.5" />
-              Next: Art Gallery Walk (Right of Yoga Pavilion)
-            </button>
-          )}
-
-          {selectedPlace.id === 'spot-art-gallery' && (
-            <button
-              type="button"
-              onClick={() => triggerArtGalleryBranches(WALK_NODES.artWalk.local)}
-              data-testid="show-art-branches-btn"
-              className="mt-2.5 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-500"
-            >
-              <Route className="h-3.5 w-3.5" />
-              Show Next Routes (Simulations, Thrift, Dark Room)
-            </button>
-          )}
         </section>
       )}
 
-      {/* Campus Voice & Text Chatbot (Strictly Confined to Campus Map & GPS World) */}
+      {/* Campus Voice & Text Chatbot */}
       {!isAdmin && aiOpen && (
         <section
           aria-label="Campus Voice and Text Guide"
@@ -2003,7 +1794,7 @@ function CampusNavigatorApp() {
         </section>
       )}
 
-      {/* Bottom Controls: Ask AI, Recenter, Look From Above (single clean bottom bar) */}
+      {/* Bottom Controls: Ask AI, Recenter, Look From Above */}
       <div
         className="pointer-events-auto fixed right-3 bottom-3 z-20 flex flex-nowrap items-center justify-end gap-1.5 sm:right-4 sm:bottom-4 sm:gap-2"
         data-testid="bottom-controls-bar"
@@ -2066,7 +1857,7 @@ function CampusNavigatorApp() {
         </button>
       </div>
 
-      {/* Full-Screen Animated 3D "Zephyr 2026" Opening Screen */}
+      {/* Opening Intro Animation Overlay */}
       {introPhase !== 'done' && (
         <div
           data-testid="zephyr-intro-overlay"
@@ -2095,10 +1886,6 @@ function CampusNavigatorApp() {
                 : 'radial-gradient(circle at 50% 36%, rgba(254, 240, 138, 0.72), rgba(186, 230, 253, 0.55) 45%, rgba(224, 242, 254, 0.94) 82%)',
             }}
           />
-
-          {!isNight && (
-            <div className="pointer-events-none absolute top-[14%] h-48 w-48 rounded-full bg-gradient-to-br from-amber-300/60 via-yellow-200/45 to-sky-300/35 blur-2xl zephyr-sun-halo" />
-          )}
 
           <div className="pointer-events-none absolute inset-0 overflow-hidden zephyr-3d-stars">
             {INTRO_MOTES.map((mote, i) => (

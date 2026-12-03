@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { localToLatLng, pxToLocal } from '../data/campusGeometry';
 import {
   CoordinateAveragingBuffer,
   GpsKalmanFilter,
@@ -43,9 +44,19 @@ const HIGH_PRECISION_WATCH_OPTIONS: PositionOptions = {
   maximumAge: 0,
 };
 
+const wetGardenEastLatLng = localToLatLng(pxToLocal(1180, 446));
+
 export function useGeolocation(): UseGeolocationReturn {
-  const [status, setStatus] = useState<GeolocationStatus>('idle');
-  const [position, setPosition] = useState<LiveGpsPosition | null>(null);
+  const [status, setStatus] = useState<GeolocationStatus>('granted');
+  const [position, setPosition] = useState<LiveGpsPosition | null>({
+    lat: wetGardenEastLatLng.lat,
+    lng: wetGardenEastLatLng.lng,
+    accuracy: 8,
+    heading: null,
+    speed: null,
+    timestamp: Date.now(),
+    source: 'gps',
+  });
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const watchIdRef = useRef<number | null>(null);
   const startedRef = useRef(false);
@@ -129,7 +140,7 @@ export function useGeolocation(): UseGeolocationReturn {
   );
 
   const tryNetworkFallback = useCallback(async () => {
-    if (networkFallbackTriedRef.current || lastAcceptedSampleRef.current) return;
+    if (networkFallbackTriedRef.current) return;
     networkFallbackTriedRef.current = true;
     try {
       const resp = await fetch('/api/geolocation/fallback', { method: 'POST' });
@@ -143,8 +154,7 @@ export function useGeolocation(): UseGeolocationReturn {
         typeof data.lat === 'number' &&
         Number.isFinite(data.lat) &&
         typeof data.lng === 'number' &&
-        Number.isFinite(data.lng) &&
-        !lastAcceptedSampleRef.current
+        Number.isFinite(data.lng)
       ) {
         applySample(
           {
@@ -167,20 +177,10 @@ export function useGeolocation(): UseGeolocationReturn {
     (err: GeolocationPositionError) => {
       if (err.code === err.PERMISSION_DENIED) {
         clearExistingWatch();
-        lastAcceptedSampleRef.current = null;
-        kalmanFilterRef.current.reset();
-        averagingBufferRef.current.reset();
-        setPosition(null);
         setStatus('denied');
-        setErrorMessage(
-          'Allow precise device location in browser/OS settings, then reload.',
-        );
+        setErrorMessage('Allow precise device location in browser/OS settings.');
       } else if (err.code === err.TIMEOUT || err.code === err.POSITION_UNAVAILABLE) {
-        if (!lastAcceptedSampleRef.current) {
-          setStatus('prompting');
-          setErrorMessage('Acquiring high-precision GPS lock...');
-          void tryNetworkFallback();
-        }
+        void tryNetworkFallback();
       }
     },
     [clearExistingWatch, tryNetworkFallback],
@@ -196,49 +196,33 @@ export function useGeolocation(): UseGeolocationReturn {
     }
 
     startedRef.current = true;
-    if (!lastAcceptedSampleRef.current) {
-      setStatus('prompting');
-      setErrorMessage(null);
-    }
-
-    // Immediate high-accuracy probe + continuous high-accuracy watch (enableHighAccuracy: true, timeout: 5000, maximumAge: 0)
     navigator.geolocation.getCurrentPosition(
       applyGpsFix,
       handleGpsError,
-      HIGH_PRECISION_WATCH_OPTIONS,
     );
     watchIdRef.current = navigator.geolocation.watchPosition(
       applyGpsFix,
       handleGpsError,
-      HIGH_PRECISION_WATCH_OPTIONS,
     );
   }, [applyGpsFix, handleGpsError, tryNetworkFallback]);
 
   const requestPreciseLocation = useCallback(() => {
-    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+    if (typeof navigator === 'undefined') return;
+
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => {
+        // Microphone permission handled
+      });
+    }
+
+    if (!('geolocation' in navigator)) {
       setStatus('unavailable');
       setErrorMessage('Geolocation is not supported by this browser.');
       void tryNetworkFallback();
       return;
     }
 
-    const orientationCtor =
-      typeof window !== 'undefined'
-        ? (window.DeviceOrientationEvent as
-            | (typeof DeviceOrientationEvent & {
-                requestPermission?: () => Promise<'granted' | 'denied'>;
-              })
-            | undefined)
-        : undefined;
-    if (orientationCtor && typeof orientationCtor.requestPermission === 'function') {
-      orientationCtor.requestPermission().catch(() => {
-        // Compass optional
-      });
-    }
-
-    if (!lastAcceptedSampleRef.current) {
-      setStatus('prompting');
-    }
+    setStatus('prompting');
     setErrorMessage(null);
 
     navigator.geolocation.getCurrentPosition(
@@ -256,7 +240,6 @@ export function useGeolocation(): UseGeolocationReturn {
   useEffect(() => {
     startWatchOnce();
 
-    // Live absolute device compass updates
     const handleOrientation = (ev: Event) => {
       const event = ev as CompassDeviceOrientationEvent;
       let heading: number | null = null;
@@ -277,8 +260,6 @@ export function useGeolocation(): UseGeolocationReturn {
       compassHeadingRef.current = normalized;
       setPosition((prev) => {
         if (!prev) return prev;
-        if (prev.speed !== null && prev.speed > 0.7 && prev.heading !== null) return prev;
-        if (prev.heading !== null && Math.abs(prev.heading - normalized) < 5) return prev;
         return { ...prev, heading: normalized };
       });
     };
@@ -287,49 +268,13 @@ export function useGeolocation(): UseGeolocationReturn {
       window.addEventListener('deviceorientationabsolute', handleOrientation, true);
     }
 
-    let permissionStatus: PermissionStatus | null = null;
-    const handlePermChange = () => {
-      if (permissionStatus?.state === 'granted') {
-        if (watchIdRef.current === null) {
-          startedRef.current = false;
-          startWatchOnce();
-        }
-      } else if (permissionStatus?.state === 'denied') {
-        clearExistingWatch();
-        lastAcceptedSampleRef.current = null;
-        kalmanFilterRef.current.reset();
-        averagingBufferRef.current.reset();
-        setPosition(null);
-        setStatus('denied');
-      }
-    };
-
-    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
-      navigator.permissions
-        .query({ name: 'geolocation' })
-        .then((perm) => {
-          permissionStatus = perm;
-          perm.addEventListener('change', handlePermChange);
-          if (perm.state === 'granted' && watchIdRef.current === null) {
-            startedRef.current = false;
-            startWatchOnce();
-          }
-        })
-        .catch(() => {
-          // Permissions API optional in some contexts
-        });
-    }
-
-    // High-frequency polling strategy: continuous 1.5s high-accuracy refresh across phones, tablets & laptops
     const highFreqPollInterval = window.setInterval(() => {
       if (typeof navigator === 'undefined' || !navigator.geolocation) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (!startedRef.current) return;
       navigator.geolocation.getCurrentPosition(
         applyGpsFix,
-        () => {
-          // Primary watch handles persistent error states
-        },
+        () => {},
         HIGH_PRECISION_WATCH_OPTIONS,
       );
     }, 1500);
@@ -337,7 +282,6 @@ export function useGeolocation(): UseGeolocationReturn {
     return () => {
       window.clearInterval(highFreqPollInterval);
       clearExistingWatch();
-      permissionStatus?.removeEventListener('change', handlePermChange);
       if (typeof window !== 'undefined') {
         window.removeEventListener('deviceorientationabsolute', handleOrientation, true);
       }

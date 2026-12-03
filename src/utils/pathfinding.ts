@@ -99,8 +99,9 @@ export function findUserCampusContext(localPt: LocalPoint): {
     };
   }
 
-  // Check Simulation Area (the long gray area opposite the Basketball Court) strictly before nearest-point fallback
+  // Check Gray Concrete Plaza (Simulation Area on West + Live Music on East) strictly before nearest-point fallback
   const simPlace = CAMPUS_PLACES.find((p) => p.id === 'spot-simulation');
+  const liveMusicPlace = CAMPUS_PLACES.find((p) => p.id === 'spot-live-music');
   if (
     simPlace &&
     localPt.x >= SIMULATION_AREA_BOUNDS.minX - 1.5 &&
@@ -108,6 +109,15 @@ export function findUserCampusContext(localPt: LocalPoint): {
     localPt.z >= SIMULATION_AREA_BOUNDS.minZ - 0.6 &&
     localPt.z <= SIMULATION_AREA_BOUNDS.maxZ + 1.5
   ) {
+    const midPlazaX = (SIMULATION_AREA_BOUNDS.minX + SIMULATION_AREA_BOUNDS.maxX) / 2;
+    if (liveMusicPlace && localPt.x >= midPlazaX) {
+      return {
+        headline: 'Near Live Music (Gray Plaza)',
+        nearestPlace: liveMusicPlace,
+        distanceMeters: localDistance(localPt, liveMusicPlace.local),
+        inGarden: false,
+      };
+    }
     return {
       headline: 'Near Simulation Area (Gray Plaza)',
       nearestPlace: simPlace,
@@ -381,6 +391,14 @@ export function resolveTargetEntrances(targetId: string): {
     const p = CAMPUS_PLACES.find((x) => x.id === 'spot-food-stalls');
     return { targetName: 'Food Stalls', entranceNodeIds: ['Ain'], markerLocal: p?.local ?? null };
   }
+  if (targetId === 'spot-puppet-show' || targetId === 'puppet-show') {
+    const p = CAMPUS_PLACES.find((x) => x.id === 'spot-puppet-show');
+    return {
+      targetName: 'Puppet Show',
+      entranceNodeIds: ['puppetStage'],
+      markerLocal: p?.local ?? null,
+    };
+  }
   if (targetId === 'spot-food-trucks') {
     const p = CAMPUS_PLACES.find((x) => x.id === 'spot-food-trucks');
     return {
@@ -397,11 +415,19 @@ export function resolveTargetEntrances(targetId: string): {
       markerLocal: p?.local ?? null,
     };
   }
+  if (targetId === 'spot-live-music' || targetId === 'live-music') {
+    const p = CAMPUS_PLACES.find((x) => x.id === 'spot-live-music');
+    return {
+      targetName: 'Live Music',
+      entranceNodeIds: ['liveMusicMid'],
+      markerLocal: p?.local ?? null,
+    };
+  }
   if (targetId === 'spot-simulation' || targetId === 'simulation') {
     const p = CAMPUS_PLACES.find((x) => x.id === 'spot-simulation');
     return {
       targetName: 'Simulation Area (Gray Plaza)',
-      entranceNodeIds: ['simMid', 'cementE', 'cementN'],
+      entranceNodeIds: ['simMid', 'cementN'],
       markerLocal: p?.local ?? null,
     };
   }
@@ -437,8 +463,21 @@ export function resolveTargetEntrances(targetId: string): {
   ) {
     const p = CAMPUS_PLACES.find((x) => x.id === 'spot-ensemble');
     return {
-      targetName: 'Ensemble Festival',
+      targetName: 'Mime Show',
       entranceNodeIds: ['pitchE', 'pitchN'],
+      markerLocal: p?.local ?? null,
+    };
+  }
+  if (
+    targetId === 'spot-auditorium' ||
+    targetId === 'bldg-G' ||
+    targetId === 'G' ||
+    targetId === 'auditorium'
+  ) {
+    const p = CAMPUS_PLACES.find((x) => x.id === 'spot-auditorium');
+    return {
+      targetName: 'Auditorium',
+      entranceNodeIds: ['Gent'],
       markerLocal: p?.local ?? null,
     };
   }
@@ -461,7 +500,7 @@ export function resolveTargetEntrances(targetId: string): {
   if (targetId === 'spot-parking' || targetId === 'origin-car-area' || targetId === 'parking') {
     const p = CAMPUS_PLACES.find((x) => x.id === 'spot-parking');
     return {
-      targetName: 'Parking',
+      targetName: 'Dispersal Area',
       entranceNodeIds: ['s2', 's1', 'southCorner'],
       markerLocal: p?.local ?? null,
     };

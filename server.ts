@@ -23,6 +23,49 @@ const activeVisitors = new Map<string, VisitorTelemetrySample>();
 let cachedTrafficSnapshot: CampusTrafficSnapshot | null = null;
 let cachedTrafficAt = 0;
 
+export interface AttendanceRecord {
+  sessionId: string;
+  visitorName: string;
+  registeredAtMs: number;
+  registeredAtMinutes: number;
+  registeredAtClock: string;
+  source: 'gps' | 'web';
+}
+
+const attendanceRecords = new Map<string, AttendanceRecord>();
+
+function formatClockFromMinutes(totalMinutes: number): string {
+  const clamped = ((Math.floor(totalMinutes) % 1440) + 1440) % 1440;
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function buildAttendanceSummary() {
+  const entries = Array.from(attendanceRecords.values()).sort(
+    (a, b) => b.registeredAtMs - a.registeredAtMs,
+  );
+  let before0930Count = 0;
+  let tourWindowCount = 0;
+  let after1110Count = 0;
+  for (const entry of entries) {
+    if (entry.registeredAtMinutes < 9 * 60 + 30) {
+      before0930Count += 1;
+    } else if (entry.registeredAtMinutes < 11 * 60 + 10) {
+      tourWindowCount += 1;
+    } else {
+      after1110Count += 1;
+    }
+  }
+  return {
+    totalCheckedIn: entries.length,
+    before0930Count,
+    tourWindowCount,
+    after1110Count,
+    recentEntries: entries.slice(0, 25),
+  };
+}
+
 function pruneStaleVisitors(now = Date.now()) {
   for (const [sid, sample] of activeVisitors.entries()) {
     if (now - sample.updatedAt > VISITOR_TTL_MS) {
@@ -125,6 +168,85 @@ app.post('/api/telemetry/ping', (req, res) => {
 app.get('/api/admin/traffic', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json(getTrafficSnapshot());
+});
+
+app.post('/api/attendance/checkin', (req, res) => {
+  const body = req.body as {
+    sessionId?: unknown;
+    visitorName?: unknown;
+    registeredAtMinutes?: unknown;
+    registeredAtMs?: unknown;
+    source?: unknown;
+  };
+
+  const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
+  if (!sessionId || sessionId.length > 96) {
+    res.status(400).json({ error: 'Valid sessionId is required.' });
+    return;
+  }
+
+  const visitorNameRaw =
+    typeof body?.visitorName === 'string' ? body.visitorName.trim().slice(0, 60) : '';
+  const visitorName = visitorNameRaw || `Visitor ${sessionId.slice(0, 6).toUpperCase()}`;
+
+  const nowMs =
+    typeof body?.registeredAtMs === 'number' && Number.isFinite(body.registeredAtMs)
+      ? body.registeredAtMs
+      : Date.now();
+  const d = new Date(nowMs);
+  const fallbackMinutes = d.getHours() * 60 + d.getMinutes();
+
+  const registeredAtMinutes =
+    typeof body?.registeredAtMinutes === 'number' &&
+    Number.isFinite(body.registeredAtMinutes) &&
+    body.registeredAtMinutes >= 0 &&
+    body.registeredAtMinutes < 1440
+      ? Math.floor(body.registeredAtMinutes)
+      : fallbackMinutes;
+
+  const source: 'gps' | 'web' = body?.source === 'gps' ? 'gps' : 'web';
+
+  const record: AttendanceRecord = {
+    sessionId,
+    visitorName,
+    registeredAtMs: nowMs,
+    registeredAtMinutes,
+    registeredAtClock: formatClockFromMinutes(registeredAtMinutes),
+    source,
+  };
+  attendanceRecords.set(sessionId, record);
+
+  res.json({
+    ok: true,
+    record,
+    summary: buildAttendanceSummary(),
+  });
+});
+
+app.get('/api/attendance/me', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : '';
+  const record = sessionId ? (attendanceRecords.get(sessionId) ?? null) : null;
+  res.json({
+    record,
+    summary: buildAttendanceSummary(),
+  });
+});
+
+app.delete('/api/attendance/me', (req, res) => {
+  const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : '';
+  if (sessionId) {
+    attendanceRecords.delete(sessionId);
+  }
+  res.json({
+    ok: true,
+    summary: buildAttendanceSummary(),
+  });
+});
+
+app.get('/api/attendance/dashboard', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(buildAttendanceSummary());
 });
 
 app.get('/api/config', (_req, res) => {
@@ -241,72 +363,93 @@ const CAMPUS_PLACES_DIRECTORY = [
   {
     id: 'spot-food-stalls',
     name: 'Food Stalls',
-    keywords: ['food', 'stalls', 'snacks', 'eat', 'old block', 'courtyard'],
+    keywords: ['food', 'stalls', 'food court', 'snacks', 'eat', 'old block', 'courtyard'],
     summary:
-      'Food Stalls are inside the Old Academic Block courtyard on the north-west side. Enter from the Food Stalls side doorway or exit straight out the front doorway onto the widened Old–New Academic Block pathway.',
+      'Food Stalls are inside the Old Academic Block courtyard on the east bay. Enter from the right/east side doorway onto the Food Court beside the Puppet Show platform.',
+  },
+  {
+    id: 'spot-puppet-show',
+    name: 'Puppet Show',
+    keywords: ['puppet', 'puppet show', 'platform', 'elevated'],
+    summary:
+      'The Puppet Show is staged on an elevated open-air wooden platform inside the Old Academic Block courtyard right beside the Food Stalls.',
   },
   {
     id: 'spot-food-trucks',
     name: 'Food Truck Buses',
     keywords: ['truck', 'trucks', 'bus', 'buses', 'food truck'],
     summary:
-      'Food Truck Buses are parked inside the Old Academic Block courtyard right beside the Food Stalls on the west courtyard bay.',
+      'Food Truck Buses are parked inside the Old Academic Block west courtyard bay beside the Puppet Show platform.',
   },
   {
     id: 'spot-thrift-store',
     name: 'Thrift Store',
     keywords: ['thrift', 'shop', 'store', 'basketball', 'court'],
     summary:
-      'The Thrift Store is hosted on the Basketball Court on the north side, directly opposite the Simulation Area gray plaza.',
+      'The Thrift Store is hosted on the Basketball Court on the north side, directly opposite Live Music and Simulation Area on the Gray Plaza.',
+  },
+  {
+    id: 'spot-live-music',
+    name: 'Live Music',
+    keywords: ['live music', 'music', 'band', 'acoustic', 'singing'],
+    summary:
+      'Live Music is hosted on the east side of the Gray Concrete Plaza beside the Simulation Area and opposite the Thrift Store.',
   },
   {
     id: 'spot-simulation',
     name: 'Simulation Area (Gray Plaza)',
     keywords: ['gray plaza', 'cement', 'simulation plaza', 'simulation', 'vr', 'tech'],
     summary:
-      'Simulation Area (Gray Plaza) is the long gray concrete plaza parallel to the Basketball Court between Old Academic Block and the Central Garden.',
+      'Simulation Area (Gray Plaza) occupies the west side of the long gray concrete plaza beside Live Music, between Old Academic Block and the Central Garden.',
   },
   {
     id: 'spot-simulation-pathway',
     name: 'Simulation Area (Block Pathway)',
-    keywords: ['simulation', 'sim', 'pathway', 'between', 'old block', 'new block'],
+    keywords: ['simulation', 'sim', 'pathway', 'between', 'old block', 'auditorium'],
     summary:
-      'The second Simulation Area marker sits along the widened pathway between the Old Academic Block and the New Academic Block, connecting straight out from the Food Stalls front exit.',
+      'The second Simulation Area sits along the widened pathway between the Old Academic Block and the Auditorium Wing, right beside the Old Block side entry corridor.',
   },
   {
     id: 'spot-dark-room',
     name: 'Dark Room',
-    keywords: ['dark room', 'darkroom', 'dark', 'long building', 'block c', 'new block'],
+    keywords: ['dark room', 'darkroom', 'dark', 'long building', 'block c'],
     summary:
-      'The Dark Room is at the front gate path of the long wing (Block C) right next to the New Academic Block along the south-central promenade.',
+      'The Dark Room is at the front gate path of the long wing (Block C) right next to the Auditorium Wing along the south-central promenade.',
   },
   {
     id: 'spot-art-gallery',
     name: 'Art Gallery Walk',
     keywords: ['art', 'gallery', 'walk', 'painting', 'easel', 'bamboo', 'bamboo garden', 'wet garden'],
     summary:
-      'Art Gallery Walk connects the open right pathway beside the Registration Desk (Yoga Pavilion) along the north gallery corridor straight into the Bamboo Garden (left half of the Central Garden beside the Wetland), with zero stalls.',
+      'Art Gallery Walk connects the open right pathway beside Registration Desk (Yoga Pavilion) along the north gallery corridor straight into the Bamboo Garden half of the Central Garden.',
   },
   {
     id: 'spot-registration-desk',
     name: 'Registration Desk',
     keywords: ['registration', 'register', 'desk', 'check-in', 'checkin', 'yoga', 'pavilion'],
     summary:
-      'The Registration Desk is at the pillared Yoga Pavilion between the Central Garden and the Ensemble Festival football field. Walk right around Yoga Pavilion to continue directly onto Art Gallery Walk.',
+      'The Registration Desk is at the pillared Yoga Pavilion between the Central Garden and the Mime Show football field. Entering here records your check-in time in the Attendance Dashboard.',
   },
   {
     id: 'spot-ensemble',
-    name: 'Ensemble Festival',
-    keywords: ['ensemble', 'festival', 'zephyr', 'stage', 'concert', 'football', 'field', 'pitch'],
+    name: 'Mime Show',
+    keywords: ['mime', 'mime show', 'zephyr', 'stage', 'football', 'field', 'pitch'],
     summary:
-      'Ensemble Festival takes place on the Football Field Main Stage on the east side near Main Gate.',
+      'The Mime Show takes place on the Main Stage built right at the midfield center of the Football Field facing Main Gate.',
+  },
+  {
+    id: 'spot-auditorium',
+    name: 'Auditorium',
+    keywords: ['auditorium', 'stage show', 'new building', 'new block', 'hall'],
+    summary:
+      'The Auditorium is inside the southern Auditorium Wing (entered from the east doorway) for the late-morning stage show.',
   },
   {
     id: 'spot-parking',
-    name: 'Parking',
-    keywords: ['parking', 'car', 'cars', 'car area', 'vehicle', 'park', 'south driveway'],
+    name: 'Dispersal Area',
+    keywords: ['dispersal', 'dispersal area', 'exit', 'parking', 'pickup', 'south driveway'],
     summary:
-      'Parking is located along the south campus driveway in front of Block C and Block D where visitor cars are parked.',
+      'The Dispersal Area is the clear open-air pickup bay along the south campus driveway in front of Block C and Block D (with zero parked cars).',
   },
 ];
 
@@ -324,22 +467,22 @@ function buildLocalMapOnlyReply(
   }
   if (/(gps|where am i|my location|current position|distance|accuracy|coordinates|campus)/.test(q)) {
     return {
-      answer: `${gpsSummary} Ask for any venue (Food Stalls, Food Truck Buses, Thrift Store, Simulation Area, Dark Room, Art Gallery Walk, Registration Desk, Ensemble Festival, or Parking) to get walking directions.`,
+      answer: `${gpsSummary} Ask for any venue (Food Stalls, Puppet Show, Food Truck Buses, Thrift Store, Live Music, Simulation Area, Dark Room, Art Gallery Walk, Registration Desk, Mime Show, Auditorium, or Dispersal Area) to get walking directions.`,
       suggestedPlaceId: null,
     };
   }
   if (/(wet garden|wetland|wet forest|bamboo|garden|half)/.test(q)) {
     return {
       answer:
-        'The Central Garden is divided breadth-wise by a straight north-south wall into two halves: the left half is the Bamboo Garden with Art Gallery Walk (no stalls) and the right half beside Yoga Pavilion is the marshy Wetland / Wet Garden (with no artwork).',
+        'The Central Garden is divided breadth-wise into the Bamboo Garden with Art Gallery Walk and the marshy Wetland / Wet Garden (with no artwork).',
       suggestedPlaceId: 'spot-art-gallery',
     };
   }
   if (/(simulation)/.test(q)) {
-    const isPathway = /(pathway|old|new|between)/.test(q);
+    const isPathway = /(pathway|old|auditorium|between)/.test(q);
     return {
       answer:
-        'There are two Simulation Area locations on this map: Simulation Area (Gray Plaza) opposite the Basketball Court Thrift Store, and Simulation Area (Block Pathway) between the Old Academic Block and New Academic Block.',
+        'There are two Simulation Area locations on this map: Simulation Area (Gray Plaza) beside Live Music, and Simulation Area (Block Pathway) between the Old Academic Block and the Auditorium Wing.',
       suggestedPlaceId: isPathway ? 'spot-simulation-pathway' : 'spot-simulation',
     };
   }
@@ -351,16 +494,16 @@ function buildLocalMapOnlyReply(
       };
     }
   }
-  if (/(yoga|car|gate|block|new block|old block)/.test(q)) {
+  if (/(yoga|car|gate|block|auditorium|old block|attendance|schedule|time)/.test(q)) {
     return {
       answer:
-        'On the Sanskriti The Gurukul Zephyr 2026 map: Old Academic Block sits behind New Academic Block across a widened Simulation Area pathway; Block C next to New Block has the Dark Room gate; Parking is along the south driveway; and Central Garden has Bamboo Garden (left half, Art Gallery Walk) and Wetland / Wet Garden (right half).',
-      suggestedPlaceId: null,
+        'Check in at the Registration Desk (Yoga Pavilion) to start timed green-path guidance: Mime Show before 09:30, then Art Gallery Walk -> Thrift Store -> Live Music -> Simulation Areas -> Food Stalls -> Puppet Show until 11:10, Auditorium from 11:15 to 12:05, and Dispersal Area after 12:05.',
+      suggestedPlaceId: 'spot-registration-desk',
     };
   }
   return {
     answer:
-      'I can only answer questions about the Sanskriti The Gurukul Zephyr 2026 campus map, its venues (Food Stalls, Food Truck Buses, Thrift Store, Simulation Areas, Dark Room, Art Gallery Walk, Registration Desk, Ensemble Festival, Parking), its creators, and your live GPS location and routes here.',
+      'I can only answer questions about the Sanskriti The Gurukul Zephyr 2026 campus map, its venues (Mime Show, Art Gallery Walk, Thrift Store, Live Music, Simulation Areas, Food Stalls, Puppet Show, Dark Room, Auditorium, Registration Desk, Dispersal Area), its creators, and your live GPS location and routes here.',
     suggestedPlaceId: null,
   };
 }
@@ -426,17 +569,20 @@ app.post('/api/campus/ask', async (req, res) => {
   const campusGuide = `
 Sanskriti The Gurukul — Zephyr 2026 Interactive GPS Campus Map Directory (Guwahati):
 - Creators: Students of Sanskriti Gurukul — Kairav Agarwal and Vedaansh Beria (both in Class 8).
-- spot-food-stalls ("Food Stalls"): Inside Old Academic Block courtyard (north-west, shifted back). Entered from the Food Stalls side doorway and exits straight out the front doorway onto the widened Old–New Block pathway.
-- spot-food-trucks ("Food Truck Buses"): Inside Old Academic Block west courtyard right beside Food Stalls.
-- spot-thrift-store ("Thrift Store"): On the Basketball Court (north side), opposite Simulation Area (Gray Plaza).
-- spot-simulation ("Simulation Area (Gray Plaza)"): Long gray concrete simulation plaza parallel to Basketball Court, between Old Academic Block and Central Garden (Simulation Area only, no food stalls).
-- spot-simulation-pathway ("Simulation Area (Block Pathway)"): Second Simulation Area location along the widened pathway between Old Academic Block and New Academic Block.
-- spot-dark-room ("Dark Room"): Accessed from the front gate path of the long wing (Block C) right next to New Academic Block along the south-central promenade.
-- spot-art-gallery ("Art Gallery Walk"): Spans the open right pathway beside Registration Desk (Yoga Pavilion) along the north corridor directly into the Bamboo Garden (left half of the Central Garden, zero stalls). The right half of the Central Garden is the marshy Wetland / Wet Garden (no artwork).
-- spot-registration-desk ("Registration Desk"): Located at the pillared Yoga Pavilion between Central Garden and Ensemble Festival Football Field. After Registration Desk, turn right around Yoga Pavilion to enter Art Gallery Walk.
-- spot-ensemble ("Ensemble Festival"): Football Field Main Stage on the east side near Main Gate.
-- spot-parking ("Parking"): South car parking area along the driveway in front of Block C and Block D.
-- Important rule: Never invent or mention example event timings.
+- spot-food-stalls ("Food Stalls"): Inside Old Academic Block courtyard (east bay). Entered from the right/east side doorway onto the Food Court beside Puppet Show.
+- spot-puppet-show ("Puppet Show"): Elevated open-air platform inside Old Academic Block courtyard between Food Truck Buses and Food Stalls.
+- spot-food-trucks ("Food Truck Buses"): Inside Old Academic Block west courtyard right beside the Puppet Show platform.
+- spot-thrift-store ("Thrift Store"): On the Basketball Court (north side), opposite Live Music and Simulation Area (Gray Plaza).
+- spot-live-music ("Live Music"): East side of the Gray Concrete Plaza beside Simulation Area.
+- spot-simulation ("Simulation Area (Gray Plaza)"): West side of the Gray Concrete Plaza beside Live Music, between Old Academic Block and Central Garden.
+- spot-simulation-pathway ("Simulation Area (Block Pathway)"): Second Simulation Area along the widened pathway between Old Academic Block and Auditorium Wing.
+- spot-dark-room ("Dark Room"): Accessed from the front gate path of the long wing (Block C) next to Auditorium Wing.
+- spot-art-gallery ("Art Gallery Walk"): Spans the open right pathway beside Registration Desk (Yoga Pavilion) along the north corridor into the Bamboo Garden half of Central Garden beside the Wetland / Wet Garden.
+- spot-registration-desk ("Registration Desk"): Located at the pillared Yoga Pavilion between Central Garden and Mime Show Football Field. Entering here records check-in time in the Attendance Dashboard.
+- spot-ensemble ("Mime Show"): Main Stage centered right at the midfield of the Football Field facing Main Gate.
+- spot-auditorium ("Auditorium"): Main stage hall inside the southern Auditorium Wing (never call the marker New Building).
+- spot-parking ("Dispersal Area"): Open-air pickup and dispersal bay along the south driveway in front of Block C and Block D with zero parked cars.
+- Guided Schedule: Before 09:30 -> Mime Show; 09:30 to 11:10 -> Art Gallery Walk -> Thrift Store -> Live Music -> Simulation Area (Gray Plaza) -> Simulation Area (Block Pathway) -> Food Stalls -> Puppet Show; 11:15 to 12:05 -> Auditorium; After 12:05 -> Dispersal Area.
 
 Live Visitor GPS World State:
 - Coordinates: (${lat.toFixed(6)}, ${lng.toFixed(6)})

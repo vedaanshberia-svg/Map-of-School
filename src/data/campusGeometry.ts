@@ -75,12 +75,12 @@ export interface EventScheduleConfig {
 }
 
 export const CONFLUENCE_EVENT: EventScheduleConfig = {
-  eventName: 'Ensemble Festival',
+  eventName: 'Mime Show',
   edition: 'Zephyr 2026',
   venue: 'Football Field Main Stage',
   startTime: '',
   subtitle:
-    'Zephyr 2026 Ensemble Festival live main stage and open-air showcase on the Football Field.',
+    'Zephyr 2026 Mime Show live main stage and open-air showcase on the Football Field.',
 };
 
 // Exact GPS calibration anchored to Sanskriti The Gurukul, Guwahati
@@ -186,16 +186,16 @@ export const CAMPUS_GATE_LOCAL = pxToLocal(1925, 542);
 // - Yoga Pavilion (px 1316..1420, py 396..508) = Registration Desk; right path connects directly into Art Gallery Walk -> Bamboo Garden entrance
 // - Ensemble Festival (px 1522..1796, py 336..718): Football Field & Stage
 const RAW_NODES: Record<string, { label: string; local: LocalPoint }> = {
-  // Right-Side Entry & Ensemble Festival (Football Field) Loop — wide clear margin from turf on all 4 sides
+  // Right-Side Entry & Mime Show (Football Field) Loop — wide clear margin from turf on all 4 sides
   gate: { label: 'Main Gate', local: pxToLocal(1925, 542) },
   fc: { label: 'Main Gate Forecourt', local: pxToLocal(1865, 542) },
-  pitchE: { label: 'Ensemble Festival Right Entry', local: pxToLocal(1832, 542) },
-  pitchNE: { label: 'Ensemble Festival NE Corner', local: pxToLocal(1832, 294) },
-  pitchN: { label: 'Ensemble Festival North Path', local: pxToLocal(1658, 294) },
-  pitchNW: { label: 'Ensemble Festival NW Corner', local: pxToLocal(1462, 294) },
+  pitchE: { label: 'Mime Show Right Entry', local: pxToLocal(1832, 542) },
+  pitchNE: { label: 'Mime Show NE Corner', local: pxToLocal(1832, 294) },
+  pitchN: { label: 'Mime Show North Path', local: pxToLocal(1658, 294) },
+  pitchNW: { label: 'Mime Show NW Corner', local: pxToLocal(1462, 294) },
   artNE: { label: 'Art Gallery NE Connector', local: pxToLocal(1446, 294) },
-  pitchSW: { label: 'Ensemble Festival SW Corner', local: pxToLocal(1462, 760) },
-  pitchW: { label: 'Ensemble Festival Stage', local: pxToLocal(1462, 542) },
+  pitchSW: { label: 'Mime Show SW Corner', local: pxToLocal(1462, 760) },
+  pitchW: { label: 'Mime Show Stage', local: pxToLocal(1462, 542) },
 
   // Post-Field Connector & Open Right Path Beside Yoga Pavilion
   postFieldSouth: { label: 'Registration Desk Walkway', local: pxToLocal(1365, 542) },
@@ -210,36 +210,40 @@ const RAW_NODES: Record<string, { label: string; local: LocalPoint }> = {
   bambooRightMid: { label: 'Garden East Walkway', local: pxToLocal(1274, 446) },
   gnB: { label: 'Central North Junction', local: pxToLocal(1005, 362) },
   gnBCourt: { label: 'North Court Connector', local: pxToLocal(1005, 344) },
+  thriftEast: { label: 'Thrift Store East Connector', local: pxToLocal(875, 344) },
   thriftEnt: { label: 'Thrift Store (Basketball Court)', local: pxToLocal(790, 344) },
   courtW: { label: 'Old Block East Corridor (Court)', local: pxToLocal(532, 344) },
 
-  // Gray Simulation Area Plaza
-  simMid: { label: 'Simulation Area (Gray Plaza)', local: pxToLocal(790, 444) },
+  // Gray Plaza (Simulation Area on West + Live Music on East)
+  simMid: { label: 'Simulation Area (Gray Plaza)', local: pxToLocal(690, 444) },
+  cementBridge: { label: 'Gray Plaza Center Walkway', local: pxToLocal(790, 444) },
+  liveMusicMid: { label: 'Live Music (Gray Plaza)', local: pxToLocal(875, 444) },
   cementN: { label: 'Old Block East Corridor (Mid)', local: pxToLocal(532, 444) },
-  cementE: { label: 'Simulation Plaza East', local: pxToLocal(935, 444) },
+  cementE: { label: 'Gray Plaza East', local: pxToLocal(935, 444) },
 
   // Universal Main Pathway + Widened Old–New Academic Block Pathway (py = 542)
   Dent: { label: 'Block D Junction', local: pxToLocal(1365, 580) },
   gsBC: { label: 'Wet Forest Garden Walkway', local: pxToLocal(1095, 542) },
   Cent: { label: 'Dark Room Wing Junction', local: pxToLocal(935, 542) },
   darkRoomEnt: { label: 'Dark Room Gate Path', local: pxToLocal(935, 592) },
-  newDrop: { label: 'New Building East Turn', local: pxToLocal(674, 542) },
+  newDrop: { label: 'Auditorium Wing East Turn', local: pxToLocal(674, 542) },
   oldRightAve: { label: 'Old Block East Avenue', local: pxToLocal(532, 542) },
   simPathway: { label: 'Simulation Area (Old–New Block Path)', local: pxToLocal(480, 542) },
   oldFrontAve: { label: 'Old Block Front Exit Avenue', local: pxToLocal(405, 542) },
 
-  // Old Academic Block Courtyard (Side Entry from East, Front Exit South onto Old–New Block Path)
-  Aent: { label: 'Food Stalls Side Courtyard Entry', local: pxToLocal(532, 330) },
-  Ain: { label: 'Food Stalls Courtyard', local: pxToLocal(405, 330) },
+  // Old Academic Block Courtyard (Side Entry from East, Food Stalls behind, Puppet Show Elevated Front Dais & Front Exit)
+  Aent: { label: 'Food Stalls Side Courtyard Entry', local: pxToLocal(532, 290) },
+  Ain: { label: 'Food Stalls Courtyard (Ground)', local: pxToLocal(405, 290) },
+  puppetStage: { label: 'Puppet Show Elevated Front Dais', local: pxToLocal(405, 435) },
   Afront: { label: 'Old Block Front Exit', local: pxToLocal(405, 485) },
-  Ayard: { label: 'Food Truck Buses', local: pxToLocal(245, 330) },
+  Ayard: { label: 'Food Truck Buses', local: pxToLocal(215, 290) },
 
-  // New Academic Block Corridor & South Car Area
-  newCorner: { label: 'New Building East Pathway', local: pxToLocal(674, 665) },
-  Gent: { label: 'New Building East Side', local: pxToLocal(654, 665) },
-  southCorner: { label: 'Car Area Left-Turn', local: pxToLocal(674, 760) },
-  s2: { label: 'Car Area Drop-Off', local: pxToLocal(935, 760) },
-  s1: { label: 'Car Area East', local: pxToLocal(1365, 760) },
+  // Auditorium Wing Corridor & South Dispersal Bay
+  newCorner: { label: 'Auditorium East Pathway', local: pxToLocal(674, 665) },
+  Gent: { label: 'Auditorium Entrance', local: pxToLocal(654, 665) },
+  southCorner: { label: 'Dispersal Area Left-Turn', local: pxToLocal(674, 760) },
+  s2: { label: 'Dispersal Area Bay', local: pxToLocal(935, 760) },
+  s1: { label: 'Dispersal Area East', local: pxToLocal(1365, 760) },
 };
 
 export const WALK_NODES: Record<string, WalkNode> = Object.fromEntries(
@@ -257,9 +261,9 @@ export const WALK_NODES: Record<string, WalkNode> = Object.fromEntries(
 // 100% Orthogonal walkway graph:
 // - Right-side campus entry through Main Gate -> Football Field East Path
 // - Right path beside Yoga Pavilion leads directly into Art Gallery Walk (upper Bamboo Forest garden)
-// - Food Stalls side entrance (Aent -> Ain) and front exit (Ain -> Afront -> oldFrontAve)
+// - Food Stalls side entrance (Aent -> Ain) -> Puppet Show courtyard platform (Ain -> puppetStage) and front exit (Ain -> Afront -> oldFrontAve)
 export const WALK_EDGES: Array<[string, string]> = [
-  // Right-Side Entry & Ensemble Festival Field Corridor
+  // Right-Side Entry & Mime Show Field Corridor
   ['gate', 'fc'],
   ['fc', 'pitchE'],
   ['pitchE', 'pitchNE'],
@@ -290,25 +294,30 @@ export const WALK_EDGES: Array<[string, string]> = [
   ['artWalk', 'artGardenNorth'],
   ['artWalk', 'gnB'],
   ['gnB', 'gnBCourt'],
-  ['gnBCourt', 'thriftEnt'],
+  ['gnBCourt', 'thriftEast'],
+  ['thriftEast', 'thriftEnt'],
   ['thriftEnt', 'courtW'],
 
-  // Old Block East Corridor + Side Entry + Front Exit
+  // Old Block East Corridor + Side Entry + Food Stalls + Front Dais Puppet Show + Front Exit
   ['courtW', 'Aent'],
   ['Aent', 'Ain'],
   ['Ain', 'Ayard'],
-  ['Ain', 'Afront'],
+  ['Ain', 'puppetStage'],
+  ['puppetStage', 'Afront'],
   ['Afront', 'oldFrontAve'],
   ['Aent', 'cementN'],
   ['cementN', 'oldRightAve'],
 
-  // Gray Simulation Area Plaza
+  // Gray Plaza (Simulation Area West + Live Music East)
   ['cementN', 'simMid'],
-  ['simMid', 'cementE'],
-  ['thriftEnt', 'simMid'],
+  ['simMid', 'cementBridge'],
+  ['cementBridge', 'liveMusicMid'],
+  ['liveMusicMid', 'cementE'],
+  ['thriftEnt', 'cementBridge'],
+  ['thriftEast', 'liveMusicMid'],
   ['cementE', 'Cent'],
 
-  // South Car Area Driveway
+  // South Dispersal Bay Driveway & Direct Exit to Main Gate
   ['newDrop', 'newCorner'],
   ['newCorner', 'Gent'],
   ['newCorner', 'southCorner'],
@@ -316,12 +325,15 @@ export const WALK_EDGES: Array<[string, string]> = [
   ['s2', 's1'],
   ['s1', 'pitchSW'],
   ['pitchSW', 'pitchW'],
+  ['s1', 'fc'],
 ];
 
-// Food Stalls one-way flow: enter from side (Aent -> Ain), exit from front (Ain -> Afront -> oldFrontAve)
+// Food Stalls one-way flow: enter from side (Aent -> Ain), front dais (Ain -> puppetStage), exit from front (puppetStage -> Afront -> oldFrontAve)
 export const BLOCKED_WALK_DIRECTIONS = new Set<string>([
   'oldFrontAve->Afront',
-  'Afront->Ain',
+  'Afront->puppetStage',
+  'puppetStage->Ain',
+  'Ain->Aent',
 ]);
 
 // Straight, axis-aligned buildings:
@@ -438,13 +450,13 @@ export const CAMPUS_BUILDINGS: CampusBuilding[] = [
   },
   {
     id: 'G',
-    name: 'New Academic Block',
-    shortName: 'New Block',
+    name: 'Stage Show (Auditorium Wing)',
+    shortName: 'Stage Show',
     floors: 4,
     category: 'academic',
     description:
-      'Modern 4-storey academic block positioned in the front-right area relative to the Old Academic Block across the widened Simulation Area pathway.',
-    facilities: ['Auditorium Wing', 'Innovation Center', 'Rooftop Terrace'],
+      '4-storey Auditorium Wing housing the Zephyr 2026 Stage Show performance hall, entered across the southern promenade.',
+    facilities: ['Stage Show', 'Main Stage Hall', 'Performance Hall'],
     entranceNodeIds: ['Gent'],
     entranceGateLocal: pxToLocal(658, 665),
     entranceGateFacing: 'E',
@@ -465,12 +477,13 @@ const CEMENT_PLAZA_LOCAL = rectLocal(596, 348, 968, 524);
 const GARDEN_LOCAL = rectLocal(982, 378, 1242, 514);
 const FORECOURT_LOCAL = rectLocal(1838, 315, 1922, 755);
 const STAGE_CENTER = rectCenter(1522, 336, 1796, 718);
-const STAGE_X0 = Math.min(...PITCH_LOCAL.map((p) => p.x)) - 6.2;
+const STAGE_HALF_X = 6.0; // 12m deep along East-West axis (facing Main Gate +X)
+const STAGE_HALF_Z = 11.0; // 22m wide along North-South axis across midfield
 const STAGE_LOCAL: LocalPoint[] = [
-  { x: STAGE_X0, z: STAGE_CENTER.z - 10.5 },
-  { x: STAGE_X0 + 5.6, z: STAGE_CENTER.z - 10.5 },
-  { x: STAGE_X0 + 5.6, z: STAGE_CENTER.z + 10.5 },
-  { x: STAGE_X0, z: STAGE_CENTER.z + 10.5 },
+  { x: STAGE_CENTER.x - STAGE_HALF_X, z: STAGE_CENTER.z - STAGE_HALF_Z },
+  { x: STAGE_CENTER.x + STAGE_HALF_X, z: STAGE_CENTER.z - STAGE_HALF_Z },
+  { x: STAGE_CENTER.x + STAGE_HALF_X, z: STAGE_CENTER.z + STAGE_HALF_Z },
+  { x: STAGE_CENTER.x - STAGE_HALF_X, z: STAGE_CENTER.z + STAGE_HALF_Z },
 ];
 
 export const CEMENT_PLAZA_BOUNDS = rectBounds(596, 348, 968, 524);
@@ -498,7 +511,7 @@ export const SOUTH_SPINE_Y = pxToLocal(1000, 542).z;
 export const CAMPUS_ZONES: CampusZone[] = [
   {
     id: 'pitch',
-    name: 'Ensemble Festival',
+    name: 'Mime Show Field',
     kind: 'pitch',
     boundsLocal: rectBounds(1522, 336, 1796, 718),
     polygonLocal: PITCH_LOCAL,
@@ -520,7 +533,7 @@ export const CAMPUS_ZONES: CampusZone[] = [
   },
   {
     id: 'simulation',
-    name: 'Simulation Area (Gray Plaza)',
+    name: 'Gray Plaza (Simulation Area & Live Music)',
     kind: 'simulation',
     boundsLocal: SIMULATION_AREA_BOUNDS,
     polygonLocal: CEMENT_PLAZA_LOCAL,
@@ -553,47 +566,38 @@ export const CAMPUS_ZONES: CampusZone[] = [
   },
   {
     id: 'stage',
-    name: 'Ensemble Festival Stage · Zephyr 2026',
+    name: 'Mime Show Stage · Zephyr 2026',
     kind: 'stage',
     boundsLocal: {
-      minX: STAGE_X0,
-      maxX: STAGE_X0 + 5.6,
-      minZ: STAGE_CENTER.z - 10.5,
-      maxZ: STAGE_CENTER.z + 10.5,
+      minX: STAGE_CENTER.x - STAGE_HALF_X,
+      maxX: STAGE_CENTER.x + STAGE_HALF_X,
+      minZ: STAGE_CENTER.z - STAGE_HALF_Z,
+      maxZ: STAGE_CENTER.z + STAGE_HALF_Z,
     },
     polygonLocal: STAGE_LOCAL,
     polygonLatLng: STAGE_LOCAL.map(localToLatLng),
-    centerLatLng: localToLatLng({ x: STAGE_X0 + 2.8, z: STAGE_CENTER.z }),
+    centerLatLng: localToLatLng(STAGE_CENTER),
     fillColor: '#1e1b4b',
     strokeColor: '#f59e0b',
   },
 ];
 
 // Exact 3D/2D marker coordinates for every campus stall & venue
-const OLD_YARD_MIN_X = Math.min(...OLD_BLDG_YARD_LOCAL.map((p) => p.x));
-const OLD_YARD_MAX_X = Math.max(...OLD_BLDG_YARD_LOCAL.map((p) => p.x));
-const OLD_YARD_MID_Z =
-  (Math.min(...OLD_BLDG_YARD_LOCAL.map((p) => p.z)) +
-    Math.max(...OLD_BLDG_YARD_LOCAL.map((p) => p.z))) /
-  2;
-const FOOD_STALLS_LOCAL: LocalPoint = {
-  x: (OLD_YARD_MIN_X + OLD_YARD_MAX_X) / 2 + 4,
-  z: OLD_YARD_MID_Z,
-};
-const FOOD_TRUCKS_LOCAL = pxToLocal(225, 330);
+const FOOD_STALLS_LOCAL: LocalPoint = pxToLocal(380, 290);
+const PUPPET_SHOW_LOCAL: LocalPoint = pxToLocal(405, 435);
+const FOOD_TRUCKS_LOCAL = pxToLocal(215, 290);
 const THRIFT_STORE_LOCAL: LocalPoint = {
   x: (THRIFT_STORE_BOUNDS.minX + THRIFT_STORE_BOUNDS.maxX) / 2,
   z: (THRIFT_STORE_BOUNDS.minZ + THRIFT_STORE_BOUNDS.maxZ) / 2,
 };
-const SIMULATION_LOCAL: LocalPoint = {
-  x: (SIMULATION_AREA_BOUNDS.minX + SIMULATION_AREA_BOUNDS.maxX) / 2,
-  z: (SIMULATION_AREA_BOUNDS.minZ + SIMULATION_AREA_BOUNDS.maxZ) / 2,
-};
+const SIMULATION_LOCAL: LocalPoint = pxToLocal(690, 456);
+const LIVE_MUSIC_LOCAL: LocalPoint = pxToLocal(875, 456);
 const SIMULATION_PATHWAY_LOCAL = WALK_NODES.simPathway.local;
 const DARK_ROOM_LOCAL = WALK_NODES.darkRoomEnt.local;
-// Art Gallery Walk connects the RIGHT pathway beside Registration Desk (Yoga Pavilion) into the UPPER HALF of the Garden
+// Art Gallery Walk connects the RIGHT pathway beside Registration Desk (Yoga Pavilion) into the Bamboo Garden
 const ART_GALLERY_LOCAL = WALK_NODES.yogaRightMid.local;
 const REGISTRATION_DESK_LOCAL = rectCenter(1316, 396, 1420, 508);
+const AUDITORIUM_LOCAL = rectCenter(425, 605, 648, 795);
 const PITCH_BOUNDS = rectBounds(1522, 336, 1796, 718);
 const ENSEMBLE_LOCAL: LocalPoint = {
   x: (PITCH_BOUNDS.minX + PITCH_BOUNDS.maxX) / 2,
@@ -607,14 +611,28 @@ export const CAMPUS_PLACES: CampusPlace[] = [
     name: 'Food Stalls',
     category: 'food',
     buildingId: 'A',
-    buildingName: 'Old Block Courtyard',
-    floor: 'Stall Row',
+    buildingName: 'Old Block Courtyard Ground',
+    floor: 'East Courtyard Bay',
     description:
-      'Zephyr 2026 Food Stalls and Food Truck Buses inside Old Academic Block courtyard, entered from the Food Stalls side and exiting out the front onto the widened Old–New Block pathway.',
-    keywords: ['food', 'stalls', 'snacks', 'courtyard', 'eat'],
+      'Zephyr 2026 Food Stalls positioned inside the Old Academic Block courtyard ground behind the front dais, entered from the right/east side doorway.',
+    keywords: ['food', 'stalls', 'food court', 'snacks', 'courtyard', 'eat'],
     entranceNodeId: 'Ain',
     local: FOOD_STALLS_LOCAL,
     latLng: localToLatLng(FOOD_STALLS_LOCAL),
+  },
+  {
+    id: 'spot-puppet-show',
+    name: 'Puppet Show',
+    category: 'show',
+    buildingId: 'A',
+    buildingName: 'Old Block Front Dais',
+    floor: 'Front Elevated Platform',
+    description:
+      'Elevated dais stage positioned at the front of Old Academic Block hosting the Zephyr 2026 Puppet Show.',
+    keywords: ['puppet', 'puppet show', 'dais', 'platform', 'stage', 'courtyard', 'old block'],
+    entranceNodeId: 'puppetStage',
+    local: PUPPET_SHOW_LOCAL,
+    latLng: localToLatLng(PUPPET_SHOW_LOCAL),
   },
   {
     id: 'spot-food-trucks',
@@ -624,7 +642,7 @@ export const CAMPUS_PLACES: CampusPlace[] = [
     buildingName: 'Old Block Courtyard',
     floor: 'West Courtyard',
     description:
-      'Food Truck Buses parked inside the food courtyard right beside the Food Stalls.',
+      'Food Truck Buses parked inside the food courtyard right beside the Puppet Show platform and Food Stalls.',
     keywords: ['food truck', 'buses', 'trucks', 'snacks'],
     entranceNodeId: 'Ayard',
     local: FOOD_TRUCKS_LOCAL,
@@ -638,11 +656,25 @@ export const CAMPUS_PLACES: CampusPlace[] = [
     buildingName: 'Basketball Court Stalls',
     floor: 'North Sports Zone',
     description:
-      'Zephyr 2026 Thrift Store stalls hosted across the Basketball Court, beside the Simulation Area gray plaza.',
+      'Zephyr 2026 Thrift Store stalls hosted across the Basketball Court, directly opposite Live Music and Simulation Area.',
     keywords: ['thrift', 'store', 'basketball', 'court', 'shopping', 'clothes'],
     entranceNodeId: 'thriftEnt',
     local: THRIFT_STORE_LOCAL,
     latLng: localToLatLng(THRIFT_STORE_LOCAL),
+  },
+  {
+    id: 'spot-live-music',
+    name: 'Live Music',
+    category: 'show',
+    buildingId: 'simulation',
+    buildingName: 'Gray Plaza (East Stage)',
+    floor: 'Gray Plaza',
+    description:
+      'Open-air Live Music acoustic zone on the east side of the Gray Concrete Plaza beside Simulation Area.',
+    keywords: ['live music', 'music', 'band', 'acoustic', 'gray plaza', 'singing'],
+    entranceNodeId: 'liveMusicMid',
+    local: LIVE_MUSIC_LOCAL,
+    latLng: localToLatLng(LIVE_MUSIC_LOCAL),
   },
   {
     id: 'spot-simulation',
@@ -652,7 +684,7 @@ export const CAMPUS_PLACES: CampusPlace[] = [
     buildingName: 'Gray Simulation Plaza',
     floor: 'Gray Plaza',
     description:
-      'Gray Simulation Area plaza between the Thrift Store and the Central Garden.',
+      'Gray Simulation Area plaza beside Live Music between the Thrift Store and the Central Garden.',
     keywords: ['simulation', 'simulation area', 'gray', 'plaza', 'vr', 'tech'],
     entranceNodeId: 'simMid',
     local: SIMULATION_LOCAL,
@@ -666,8 +698,8 @@ export const CAMPUS_PLACES: CampusPlace[] = [
     buildingName: 'Old–New Academic Block Pathway',
     floor: 'Widened Promenade',
     description:
-      'Simulation Area showcase along the widened pathway between the Old Academic Block and New Academic Block.',
-    keywords: ['simulation', 'old block', 'new block', 'pathway', 'academic'],
+      'Simulation Area showcase along the widened pathway between Old Academic Block and the Auditorium Wing.',
+    keywords: ['simulation', 'old block', 'pathway', 'academic'],
     entranceNodeId: 'simPathway',
     local: SIMULATION_PATHWAY_LOCAL,
     latLng: localToLatLng(SIMULATION_PATHWAY_LOCAL),
@@ -677,11 +709,11 @@ export const CAMPUS_PLACES: CampusPlace[] = [
     name: 'Dark Room',
     category: 'exhibit',
     buildingId: 'C',
-    buildingName: 'Long Wing Beside New Block',
+    buildingName: 'Long Wing (Block C)',
     floor: 'Gate Path Entrance',
     description:
-      'Immersive Dark Room attraction accessed from the Block C gate path beside the New Academic Block.',
-    keywords: ['dark room', 'darkroom', 'dark', 'long building', 'new block', 'gate'],
+      'Immersive Dark Room attraction accessed from the Block C gate path beside the Auditorium Wing.',
+    keywords: ['dark room', 'darkroom', 'dark', 'long building', 'gate'],
     entranceNodeId: 'darkRoomEnt',
     local: DARK_ROOM_LOCAL,
     latLng: localToLatLng(DARK_ROOM_LOCAL),
@@ -708,7 +740,7 @@ export const CAMPUS_PLACES: CampusPlace[] = [
     buildingName: 'Yoga Pavilion',
     floor: 'Check-In & Info Pavilion',
     description:
-      'Zephyr 2026 Registration Desk at the Yoga Pavilion, opening right onto the Art Gallery Walk into the Bamboo Garden.',
+      'Zephyr 2026 Registration Desk at the Yoga Pavilion where every visitor checks in to record attendance and launch guided navigation.',
     keywords: ['registration', 'desk', 'yoga', 'pavilion', 'check-in', 'entry', 'pass'],
     entranceNodeId: 'postFieldSouth',
     local: REGISTRATION_DESK_LOCAL,
@@ -716,27 +748,69 @@ export const CAMPUS_PLACES: CampusPlace[] = [
   },
   {
     id: 'spot-ensemble',
-    name: 'Ensemble Festival',
+    name: 'Mime Show',
     category: 'show',
     buildingId: 'pitch',
     buildingName: 'Football Field Main Stage',
     floor: 'Main Ground',
     description: CONFLUENCE_EVENT.subtitle,
-    keywords: ['ensemble', 'festival', 'stage', 'football', 'confluence', 'music', 'show'],
+    keywords: ['mime', 'mime show', 'stage', 'football', 'show', 'main ground'],
     entranceNodeId: 'pitchE',
     local: ENSEMBLE_LOCAL,
     latLng: localToLatLng(ENSEMBLE_LOCAL),
   },
   {
+    id: 'spot-stageshow',
+    name: 'Stage Show',
+    category: 'show',
+    buildingId: 'G',
+    buildingName: 'Stage Show (Auditorium Wing)',
+    floor: 'Main Stage Hall',
+    description:
+      'Zephyr 2026 Stage Show performance hall entered from the east doorway across the southern promenade.',
+    keywords: ['stage show', 'show', 'auditorium', 'main hall', 'performance'],
+    entranceNodeId: 'Gent',
+    local: AUDITORIUM_LOCAL,
+    latLng: localToLatLng(AUDITORIUM_LOCAL),
+  },
+  {
+    id: 'spot-auditorium',
+    name: 'Stage Show',
+    category: 'show',
+    buildingId: 'G',
+    buildingName: 'Stage Show (Auditorium Wing)',
+    floor: 'Main Stage Hall',
+    description:
+      'Zephyr 2026 Stage Show performance hall entered from the east doorway across the southern promenade.',
+    keywords: ['stage show', 'show', 'auditorium', 'main hall', 'performance'],
+    entranceNodeId: 'Gent',
+    local: AUDITORIUM_LOCAL,
+    latLng: localToLatLng(AUDITORIUM_LOCAL),
+  },
+  {
+    id: 'spot-registration-desk-blue',
+    name: 'Registration Desk',
+    category: 'service',
+    buildingId: 'G',
+    buildingName: 'Central Pathway (Stage Show – Dark Room)',
+    floor: 'Check-In Pavilion',
+    description:
+      'Zephyr 2026 Blue Route Registration Desk on the pathway between Stage Show and Dark Room.',
+    keywords: ['registration', 'desk', 'blue', 'check-in', 'entry'],
+    entranceNodeId: 'newDrop',
+    local: pxToLocal(674, 542),
+    latLng: localToLatLng(pxToLocal(674, 542)),
+  },
+  {
     id: 'spot-parking',
-    name: 'Parking',
+    name: 'Dispersal Area',
     category: 'service',
     buildingId: 'parking',
-    buildingName: 'South Car Parking Area',
-    floor: 'Driveway Bays',
+    buildingName: 'South Dispersal Area',
+    floor: 'Open Dispersal Bay',
     description:
-      'Car parking bays along the south campus driveway in front of Block C and Block D.',
-    keywords: ['parking', 'car', 'cars', 'car area', 'vehicle', 'park'],
+      'Clear open-air campus dispersal bay along the south driveway in front of Block C and Block D (zero parked cars).',
+    keywords: ['dispersal', 'dispersal area', 'exit', 'pickup', 'parking', 'south driveway'],
     entranceNodeId: 's2',
     local: PARKING_LOCAL,
     latLng: localToLatLng(PARKING_LOCAL),

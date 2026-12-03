@@ -8,11 +8,13 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {
   Building2,
-  Car,
   ClipboardCheck,
+  Clapperboard,
   Cpu,
+  Flag,
   LocateFixed,
   MoonStar,
+  Music,
   Palette,
   ShoppingBag,
   Sparkles,
@@ -27,6 +29,7 @@ import type { EdgeTrafficSummary } from '../utils/trafficDensity';
 
 export interface Campus3DCanvasProps {
   mode?: 'user' | 'admin';
+  routeMode?: 'green' | 'red' | 'blue';
   theme: CampusTheme;
   gpsPosition: LiveGpsPosition | null;
   gpsProjection: CampusGpsProjection | null;
@@ -70,6 +73,7 @@ function detectSoftwareWebGL(): boolean {
 
 export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
   mode = 'user',
+  routeMode = 'green',
   theme,
   gpsPosition,
   gpsProjection,
@@ -114,6 +118,8 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
   themeRef.current = theme;
   const modeRef = useRef<'user' | 'admin'>(mode);
   modeRef.current = mode;
+  const routeModeRef = useRef<'green' | 'red' | 'blue'>(routeMode);
+  routeModeRef.current = routeMode;
 
   const viewAngleRef = useRef<'perspective' | 'overhead'>(viewAngle);
   const viewPresetDirtyRef = useRef(false);
@@ -238,12 +244,12 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
     }
 
     world.setTrafficSegments([]);
-    // User view must ALWAYS keep pathways strictly in blue tones (never red or yellow)
+    // User view keeps navigation pathways strictly in high-visibility green tones
     const routePalette: Array<{ color: string; halo: string }> = [
-      { color: '#0284c7', halo: '#38bdf8' },
-      { color: '#0369a1', halo: '#7dd3fc' },
-      { color: '#2563eb', halo: '#60a5fa' },
-      { color: '#0891b2', halo: '#22d3ee' },
+      { color: '#22c55e', halo: '#86efac' },
+      { color: '#16a34a', halo: '#4ade80' },
+      { color: '#15803d', halo: '#86efac' },
+      { color: '#4ade80', halo: '#bbf7d0' },
     ];
     const resolvedRoutes =
       activeRoutes && activeRoutes.length > 0
@@ -323,8 +329,13 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
     const camera = new THREE.PerspectiveCamera(45, width / height, 2.0, 4200);
 
     const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
-    const textures = createCampusTextures(maxAnisotropy);
-    const world = buildCampusWorld(scene, textures, isSoftwareGl, themeRef.current);
+    const world = buildCampusWorld(
+      scene,
+      textures,
+      isSoftwareGl,
+      themeRef.current,
+      routeModeRef.current,
+    );
     world.setPointMarkersVisible(modeRef.current !== 'admin');
     worldHandleRef.current = world;
     setIdentifierList(world.identifierAnchors);
@@ -600,7 +611,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
       const gState = targetGpsRef.current;
       if (gpsEl) {
         if (modeRef.current === 'user' && gState.hasFix && gState.onCampus && gpsInitialized) {
-          _projVec.set(smoothedGpsX, 5.8, smoothedGpsZ).project(camera);
+          _projVec.set(smoothedGpsX, 14.5, smoothedGpsZ).project(camera);
           if (_projVec.z <= 1 && _projVec.z >= -1) {
             const gx = (_projVec.x * 0.5 + 0.5) * cw;
             const gy = (-_projVec.y * 0.5 + 0.5) * ch;
@@ -937,6 +948,12 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
         return 'border-amber-500 bg-white/95 text-amber-950 shadow-lg hover:bg-amber-50 dark:border-amber-400 dark:bg-gradient-to-r dark:from-amber-950/95 dark:to-orange-950/95 dark:text-amber-100 dark:shadow-[0_6px_22px_rgba(245,158,11,0.48)] dark:hover:from-amber-900';
       case 'dark':
         return 'border-slate-700 bg-slate-900 text-indigo-100 shadow-lg hover:bg-slate-800 dark:border-indigo-400 dark:bg-gradient-to-r dark:from-slate-950 dark:to-indigo-950 dark:text-indigo-100 dark:shadow-[0_6px_22px_rgba(99,102,241,0.52)]';
+      case 'music':
+        return 'border-rose-500 bg-white/95 text-rose-900 shadow-lg hover:bg-rose-50 dark:border-rose-400 dark:bg-gradient-to-r dark:from-rose-950/95 dark:to-pink-950/95 dark:text-rose-100 dark:shadow-[0_6px_22px_rgba(244,63,94,0.5)] dark:hover:from-rose-900';
+      case 'puppet':
+        return 'border-red-600 bg-white/95 text-red-900 shadow-lg hover:bg-red-50 dark:border-red-400 dark:bg-gradient-to-r dark:from-red-950/95 dark:to-amber-950/95 dark:text-red-100 dark:shadow-[0_6px_22px_rgba(239,68,68,0.5)] dark:hover:from-red-900';
+      case 'auditorium':
+        return 'border-violet-600 bg-white/95 text-violet-950 shadow-lg hover:bg-violet-50 dark:border-violet-400 dark:bg-gradient-to-r dark:from-violet-950/95 dark:to-purple-950/95 dark:text-violet-100 dark:shadow-[0_6px_22px_rgba(168,85,247,0.55)] dark:hover:from-violet-900';
       case 'parking':
         return 'border-sky-600 bg-white/95 text-sky-900 shadow-lg hover:bg-sky-50 dark:border-sky-400 dark:bg-gradient-to-r dark:from-sky-950/95 dark:to-slate-900/95 dark:text-sky-100 dark:shadow-[0_6px_22px_rgba(56,189,248,0.45)] dark:hover:from-sky-900';
       default:
@@ -961,6 +978,12 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
         return 'border-t-amber-500 dark:border-t-amber-400';
       case 'dark':
         return 'border-t-slate-900 dark:border-t-indigo-400';
+      case 'music':
+        return 'border-t-rose-500 dark:border-t-rose-400';
+      case 'puppet':
+        return 'border-t-red-600 dark:border-t-red-400';
+      case 'auditorium':
+        return 'border-t-violet-600 dark:border-t-violet-400';
       case 'parking':
         return 'border-t-sky-600 dark:border-t-sky-400';
       default:
@@ -976,7 +999,10 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
     if (accent === 'sim') return <Cpu className="h-2.5 w-2.5 shrink-0 sm:h-4 sm:w-4" />;
     if (accent === 'service') return <ClipboardCheck className="h-2.5 w-2.5 shrink-0 sm:h-4 sm:w-4" />;
     if (accent === 'dark') return <MoonStar className="h-2.5 w-2.5 shrink-0 sm:h-4 sm:w-4" />;
-    if (accent === 'parking') return <Car className="h-2.5 w-2.5 shrink-0 sm:h-4 sm:w-4" />;
+    if (accent === 'music') return <Music className="h-2.5 w-2.5 shrink-0 sm:h-4 sm:w-4" />;
+    if (accent === 'puppet' || accent === 'auditorium')
+      return <Clapperboard className="h-2.5 w-2.5 shrink-0 sm:h-4 sm:w-4" />;
+    if (accent === 'parking') return <Flag className="h-2.5 w-2.5 shrink-0 sm:h-4 sm:w-4" />;
     return <Building2 className="h-2.5 w-2.5 shrink-0 sm:h-4 sm:w-4" />;
   };
 
@@ -1005,6 +1031,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         {mode !== 'admin' &&
           identifierList.map((anchor) => {
+            if (!anchor.label) return null;
             const targetPlaceId = anchor.placeId ?? anchor.id;
             const isSelected =
               selectedPlaceId === targetPlaceId ||
@@ -1047,12 +1074,34 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
             style={{ opacity: 0, left: 0, top: 0 }}
             className="absolute z-20 flex flex-col items-center"
           >
-            <span className="relative inline-flex items-center gap-1 rounded-full border-2 border-white bg-teal-500 px-2 py-0.5 text-[10px] font-black tracking-wide text-white shadow-lg sm:px-2.5 sm:text-[11px] dark:bg-teal-400 dark:text-slate-950 dark:shadow-[0_0_20px_rgba(45,212,191,0.95)]">
-              <span className="pointer-events-none absolute -inset-1 animate-ping rounded-full bg-teal-400/45" />
-              <LocateFixed className="relative h-3 w-3 shrink-0" />
-              <span className="relative">YOU · I am here</span>
-            </span>
-            <span className="h-0 w-0 border-x-[6px] border-t-[7px] border-x-transparent border-t-white" />
+            {routeMode === 'red' ? (
+              <>
+                <span className="relative inline-flex items-center gap-1 rounded-full border-2 border-red-950 bg-red-600 px-2.5 py-0.5 text-[10px] font-black tracking-wide text-white shadow-[0_6px_22px_rgba(239,68,68,0.95)] ring-2 ring-rose-300 sm:px-3 sm:text-[11px] dark:border-red-950 dark:bg-red-500 dark:text-white dark:shadow-[0_0_24px_rgba(248,113,113,0.95)]">
+                  <span className="pointer-events-none absolute -inset-1 animate-ping rounded-full bg-red-400/55" />
+                  <LocateFixed className="relative h-3 w-3 shrink-0" />
+                  <span className="relative">YOU · I am here</span>
+                </span>
+                <span className="h-0 w-0 border-x-[6px] border-t-[7px] border-x-transparent border-t-red-950" />
+              </>
+            ) : routeMode === 'blue' ? (
+              <>
+                <span className="relative inline-flex items-center gap-1 rounded-full border-2 border-blue-950 bg-blue-600 px-2.5 py-0.5 text-[10px] font-black tracking-wide text-white shadow-[0_6px_22px_rgba(37,99,235,0.95)] ring-2 ring-sky-300 sm:px-3 sm:text-[11px] dark:border-blue-950 dark:bg-blue-500 dark:text-white dark:shadow-[0_0_24px_rgba(56,189,248,0.95)]">
+                  <span className="pointer-events-none absolute -inset-1 animate-ping rounded-full bg-blue-400/55" />
+                  <LocateFixed className="relative h-3 w-3 shrink-0" />
+                  <span className="relative">YOU · I am here</span>
+                </span>
+                <span className="h-0 w-0 border-x-[6px] border-t-[7px] border-x-transparent border-t-blue-950" />
+              </>
+            ) : (
+              <>
+                <span className="relative inline-flex items-center gap-1 rounded-full border-2 border-green-950 bg-green-500 px-2.5 py-0.5 text-[10px] font-black tracking-wide text-white shadow-[0_6px_22px_rgba(34,197,94,0.85)] ring-2 ring-green-300 sm:px-3 sm:text-[11px] dark:border-green-950 dark:bg-green-400 dark:text-green-950 dark:shadow-[0_0_22px_rgba(74,222,128,0.95)]">
+                  <span className="pointer-events-none absolute -inset-1 animate-ping rounded-full bg-green-400/55" />
+                  <LocateFixed className="relative h-3 w-3 shrink-0" />
+                  <span className="relative">YOU · I am here</span>
+                </span>
+                <span className="h-0 w-0 border-x-[6px] border-t-[7px] border-x-transparent border-t-green-950" />
+              </>
+            )}
           </div>
         )}
       </div>
