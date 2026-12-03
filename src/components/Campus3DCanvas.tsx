@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { latLngToLocal, type CampusGpsProjection } from '../data/campusGeometry';
 import type { GeolocationStatus, LiveGpsPosition } from '../hooks/useGeolocation';
-import { buildCampusWorld, type CampusTheme, type IdentifierAnchor } from '../scene/buildCampusWorld';
+import { buildCampusWorld, type CampusTheme, type IdentifierAnchor, type TrafficZoneSpec } from '../scene/buildCampusWorld';
 import { createCampusTextures } from '../scene/campusTextures';
 import type { ComputedCampusRoute } from '../utils/pathfinding';
 import type { EdgeTrafficSummary } from '../utils/trafficDensity';
@@ -38,6 +38,7 @@ export interface Campus3DCanvasProps {
   activeRoute: ComputedCampusRoute | null;
   activeRoutes?: ComputedCampusRoute[];
   trafficSegments?: EdgeTrafficSummary[];
+  trafficZones?: TrafficZoneSpec[];
   selectedPlaceId: string | null;
   selectedPlaceIds?: string[];
   introActive?: boolean;
@@ -82,6 +83,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
   activeRoute,
   activeRoutes,
   trafficSegments,
+  trafficZones,
   selectedPlaceId,
   selectedPlaceIds,
   introActive = false,
@@ -238,13 +240,15 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
           level: seg.level,
         })),
       );
+      world.setTrafficZones(trafficZones ?? []);
       projectIdentifiersRef.current?.();
       renderImmediateRef.current?.();
       return;
     }
 
     world.setTrafficSegments([]);
-    // User view keeps navigation pathways strictly in high-visibility green tones
+    world.setTrafficZones([]);
+    // User view keeps navigation pathways strictly in the assigned group colour
     const routePalette: Array<{ color: string; halo: string }> =
       routeModeRef.current === 'red'
         ? [
@@ -290,7 +294,7 @@ export const Campus3DCanvas: React.FC<Campus3DCanvasProps> = ({
         })),
     );
     renderImmediateRef.current?.();
-  }, [mode, routeMode, trafficSegments, activeRoute, activeRoutes, sceneReady]);
+  }, [mode, routeMode, trafficSegments, trafficZones, activeRoute, activeRoutes, sceneReady]);
 
   useEffect(() => {
     projectIdentifiersRef.current?.();
