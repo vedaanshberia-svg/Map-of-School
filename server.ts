@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -20,51 +21,44 @@ const CAMPUS_LNG = 91.7183572;
 const VISITOR_TTL_MS = 45_000;
 
 const activeVisitors = new Map<string, VisitorTelemetrySample>();
+const ADMIN_SESSION_COOKIE = 'zephyr_admin_session';
+const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+
+function safeStringEqual(a: string, b: string): boolean {
+  const aBytes = Buffer.from(a);
+  const bBytes = Buffer.from(b);
+  return aBytes.length === bBytes.length && timingSafeEqual(aBytes, bBytes);
+}
+
+function signAdminExpiry(expiresAt: string): string {
+  const secret = process.env.ADMIN_SESSION_SECRET || '';
+  return createHmac('sha256', secret).update(expiresAt).digest('hex');
+}
+
+function hasAdminSession(req: express.Request): boolean {
+  const header = req.headers.cookie || '';
+  const match = header.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${ADMIN_SESSION_COOKIE}=`));
+  if (!match || !process.env.ADMIN_SESSION_SECRET) return false;
+  const raw = decodeURIComponent(match.slice(ADMIN_SESSION_COOKIE.length + 1));
+  const [expiresAt, signature] = raw.split('.');
+  if (!expiresAt || !signature || !/^\\d+$/.test(expiresAt) || Number(expiresAt) <= Date.now()) return false;
+  return safeStringEqual(signature, signAdminExpiry(expiresAt));
+}
+
+function requireAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (!process.env.ADMIN_DASHBOARD_PASSWORD || !process.env.ADMIN_SESSION_SECRET) {
+    res.status(503).json({ error: 'Admin authentication is not configured on this deployment.' });
+    return;
+  }
+  if (!hasAdminSession(req)) {
+    res.status(401).json({ error: 'Administrator authentication required.' });
+    return;
+  }
+  next();
+}
+
 let cachedTrafficSnapshot: CampusTrafficSnapshot | null = null;
 let cachedTrafficAt = 0;
-
-export interface AttendanceRecord {
-  sessionId: string;
-  visitorName: string;
-  registeredAtMs: number;
-  registeredAtMinutes: number;
-  registeredAtClock: string;
-  source: 'gps' | 'web';
-}
-
-const attendanceRecords = new Map<string, AttendanceRecord>();
-
-function formatClockFromMinutes(totalMinutes: number): string {
-  const clamped = ((Math.floor(totalMinutes) % 1440) + 1440) % 1440;
-  const h = Math.floor(clamped / 60);
-  const m = clamped % 60;
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-}
-
-function buildAttendanceSummary() {
-  const entries = Array.from(attendanceRecords.values()).sort(
-    (a, b) => b.registeredAtMs - a.registeredAtMs,
-  );
-  let before0930Count = 0;
-  let tourWindowCount = 0;
-  let after1110Count = 0;
-  for (const entry of entries) {
-    if (entry.registeredAtMinutes < 9 * 60 + 30) {
-      before0930Count += 1;
-    } else if (entry.registeredAtMinutes < 11 * 60 + 10) {
-      tourWindowCount += 1;
-    } else {
-      after1110Count += 1;
-    }
-  }
-  return {
-    totalCheckedIn: entries.length,
-    before0930Count,
-    tourWindowCount,
-    after1110Count,
-    recentEntries: entries.slice(0, 25),
-  };
-}
 
 function pruneStaleVisitors(now = Date.now()) {
   for (const [sid, sample] of activeVisitors.entries()) {
@@ -165,88 +159,44 @@ app.post('/api/telemetry/ping', (req, res) => {
   res.json({ ok: true, activeVisitorsCount: activeVisitors.size });
 });
 
-app.get('/api/admin/traffic', (_req, res) => {
+app.get('/api/admin/session', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json(getTrafficSnapshot());
-});
-
-app.post('/api/attendance/checkin', (req, res) => {
-  const body = req.body as {
-    sessionId?: unknown;
-    visitorName?: unknown;
-    registeredAtMinutes?: unknown;
-    registeredAtMs?: unknown;
-    source?: unknown;
-  };
-
-  const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
-  if (!sessionId || sessionId.length > 96) {
-    res.status(400).json({ error: 'Valid sessionId is required.' });
+  if (!process.env.ADMIN_DASHBOARD_PASSWORD || !process.env.ADMIN_SESSION_SECRET) {
+    res.status(503).json({ authenticated: false, configured: false });
     return;
   }
-
-  const visitorNameRaw =
-    typeof body?.visitorName === 'string' ? body.visitorName.trim().slice(0, 60) : '';
-  const visitorName = visitorNameRaw || `Visitor ${sessionId.slice(0, 6).toUpperCase()}`;
-
-  const nowMs =
-    typeof body?.registeredAtMs === 'number' && Number.isFinite(body.registeredAtMs)
-      ? body.registeredAtMs
-      : Date.now();
-  const d = new Date(nowMs);
-  const fallbackMinutes = d.getHours() * 60 + d.getMinutes();
-
-  const registeredAtMinutes =
-    typeof body?.registeredAtMinutes === 'number' &&
-    Number.isFinite(body.registeredAtMinutes) &&
-    body.registeredAtMinutes >= 0 &&
-    body.registeredAtMinutes < 1440
-      ? Math.floor(body.registeredAtMinutes)
-      : fallbackMinutes;
-
-  const source: 'gps' | 'web' = body?.source === 'gps' ? 'gps' : 'web';
-
-  const record: AttendanceRecord = {
-    sessionId,
-    visitorName,
-    registeredAtMs: nowMs,
-    registeredAtMinutes,
-    registeredAtClock: formatClockFromMinutes(registeredAtMinutes),
-    source,
-  };
-  attendanceRecords.set(sessionId, record);
-
-  res.json({
-    ok: true,
-    record,
-    summary: buildAttendanceSummary(),
-  });
+  res.json({ authenticated: hasAdminSession(req), configured: true });
 });
 
-app.get('/api/attendance/me', (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : '';
-  const record = sessionId ? (attendanceRecords.get(sessionId) ?? null) : null;
-  res.json({
-    record,
-    summary: buildAttendanceSummary(),
-  });
-});
-
-app.delete('/api/attendance/me', (req, res) => {
-  const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : '';
-  if (sessionId) {
-    attendanceRecords.delete(sessionId);
+app.post('/api/admin/login', (req, res) => {
+  const expectedPassword = process.env.ADMIN_DASHBOARD_PASSWORD || '';
+  const secret = process.env.ADMIN_SESSION_SECRET || '';
+  if (!expectedPassword || !secret) {
+    res.status(503).json({ error: 'Admin authentication is not configured on this deployment.' });
+    return;
   }
-  res.json({
-    ok: true,
-    summary: buildAttendanceSummary(),
-  });
+  const supplied = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!supplied || !safeStringEqual(supplied, expectedPassword)) {
+    res.status(401).json({ error: 'Incorrect administrator password.' });
+    return;
+  }
+  const expiresAt = String(Date.now() + ADMIN_SESSION_TTL_MS);
+  const signed = `${expiresAt}.${signAdminExpiry(expiresAt)}`;
+  const secure = (process.env.APP_URL || '').startsWith('https://') || process.env.NODE_ENV === 'production';
+  res.setHeader('Set-Cookie', `${ADMIN_SESSION_COOKIE}=${encodeURIComponent(signed)}; HttpOnly; Path=/; SameSite=Strict; Max-Age=${Math.floor(ADMIN_SESSION_TTL_MS / 1000)}${secure ? '; Secure' : ''}`);
+  res.json({ authenticated: true });
 });
 
-app.get('/api/attendance/dashboard', (_req, res) => {
+app.post('/api/admin/logout', (_req, res) => {
+  res.setHeader('Set-Cookie', `${ADMIN_SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Strict; Max-Age=0`);
+  res.json({ authenticated: false });
+});
+
+app.get('/api/admin/traffic', requireAdmin, (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json(buildAttendanceSummary());
+  const rawFilter = typeof req.query.group === 'string' ? req.query.group : 'all';
+  const groupFilter = rawFilter === 'A' || rawFilter === 'B' || rawFilter === 'C' ? rawFilter : 'all';
+  res.json(computeCampusTrafficDensity(Array.from(activeVisitors.values()), Date.now(), VISITOR_TTL_MS, groupFilter));
 });
 
 app.get('/api/config', (_req, res) => {
@@ -256,6 +206,13 @@ app.get('/api/config', (_req, res) => {
     campusCenter: { lat: CAMPUS_LAT, lng: CAMPUS_LNG },
     mapsApiKey,
     hasMapsApiKey: Boolean(mapsApiKey && mapsApiKey !== 'MY_GOOGLE_MAPS_API_KEY'),
+    zephyrEventDate: process.env.ZEPHYR_EVENT_DATE || null,
+    groupBExplorationEndConfirmed: process.env.ZEPHYR_GROUP_B_NOON_END_CONFIRMED === 'true',
+    groupCMimeAndDispersalResolution:
+      process.env.ZEPHYR_GROUP_C_CONFLICT_RESOLUTION === 'mime-then-dispersal' ||
+      process.env.ZEPHYR_GROUP_C_CONFLICT_RESOLUTION === 'dispersal-only'
+        ? process.env.ZEPHYR_GROUP_C_CONFLICT_RESOLUTION
+        : null,
   });
 });
 
