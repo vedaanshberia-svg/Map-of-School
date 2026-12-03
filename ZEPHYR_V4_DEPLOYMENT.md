@@ -41,6 +41,7 @@ Set:
 - Configure Group B Mime Show end between 12:10 PM and 12:25 PM before Group B dispersal can start.
 - Resolve Group C's 3:50 PM Mime Show/dispersal conflict. If selecting Mime Show first, configure its end between 3:50 PM and 3:55 PM.
 - Set the surveyed destination arrival radius in metres. Automatic arrival remains disabled until this value is configured.
+- Adjust the Group B registration marker using its local map X/Z coordinates. The server only accepts positions within 3 metres of the existing walkway segments attached to the Simulation-pathway node.
 
 A fresh GPS fix with reported horizontal accuracy of 3 metres or better and three consecutive readings inside the configured radius are required to confirm arrival. The browser/device may not be able to deliver 3-metre accuracy.
 
