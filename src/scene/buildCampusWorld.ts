@@ -4252,6 +4252,16 @@ export function buildCampusWorld(
   const gpsGroup = new THREE.Group();
   gpsGroup.visible = false;
 
+  const isBlueBeacon = initialRouteMode === 'blue';
+  const isRedBeacon = initialRouteMode === 'red';
+  const beaconNeonColor = isBlueBeacon ? '#2563EB' : isRedBeacon ? '#DC2626' : '#16A34A';
+  const beaconNeonEmissive = isBlueBeacon ? '#1D4ED8' : isRedBeacon ? '#B91C1C' : '#15803D';
+  const beaconMintColor = isBlueBeacon ? '#93C5FD' : isRedBeacon ? '#FCA5A5' : '#86EFAC';
+  const beaconMintEmissive = isBlueBeacon ? '#2563EB' : isRedBeacon ? '#DC2626' : '#16A34A';
+  const beaconContrastColor = isBlueBeacon ? '#030712' : isRedBeacon ? '#450a0a' : '#052e16';
+  const beaconBeamColor = isBlueBeacon ? '#2563EB' : isRedBeacon ? '#DC2626' : '#16A34A';
+  const beaconPulseColor = isBlueBeacon ? '#93C5FD' : isRedBeacon ? '#FCA5A5' : '#86EFAC';
+
   const shadowDiscMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: textures.contactShadowMap,
@@ -4304,15 +4314,7 @@ export function buildCampusWorld(
   pulseWave.position.y = 0.2;
   gpsGroup.add(pulseWave);
 
-  const isBlueBeacon = initialRouteMode === 'blue';
-  const isRedBeacon = initialRouteMode === 'red';
-  const beaconNeonColor = isBlueBeacon ? '#2563EB' : isRedBeacon ? '#DC2626' : '#16A34A';
-  const beaconNeonEmissive = isBlueBeacon ? '#1D4ED8' : isRedBeacon ? '#B91C1C' : '#15803D';
-  const beaconMintColor = isBlueBeacon ? '#93C5FD' : isRedBeacon ? '#FCA5A5' : '#86EFAC';
-  const beaconMintEmissive = isBlueBeacon ? '#2563EB' : isRedBeacon ? '#DC2626' : '#16A34A';
-  const beaconContrastColor = isBlueBeacon ? '#030712' : isRedBeacon ? '#450a0a' : '#052e16';
-  const beaconBeamColor = isBlueBeacon ? '#2563EB' : isRedBeacon ? '#DC2626' : '#16A34A';
-  const beaconPulseColor = isBlueBeacon ? '#93C5FD' : isRedBeacon ? '#FCA5A5' : '#86EFAC';
+
 
   const neonGreenMat = trackMat(
     new THREE.MeshStandardMaterial({
