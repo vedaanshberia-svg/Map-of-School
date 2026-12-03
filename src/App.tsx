@@ -1775,6 +1775,9 @@ function CampusNavigatorApp() {
                 Active devices: {adminTraffic?.totalActiveVisitors ?? 0}
               </span>
               <span className="text-[10px] text-slate-500 dark:text-indigo-200">A {adminTraffic?.groupCounts?.A ?? 0} · B {adminTraffic?.groupCounts?.B ?? 0} · C {adminTraffic?.groupCounts?.C ?? 0}</span>
+              <span className={`text-[10px] font-semibold ${adminTraffic?.storageMode === 'shared-database' ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                {adminTraffic?.storageMode === 'shared-database' ? 'Shared traffic database active' : 'Single-server memory · configure shared database for multi-instance hosting'}
+              </span>
               {adminAuthorized && <button type="button" onClick={() => void handleAdminLogout()} className="rounded-md border border-slate-300 px-2 py-1 font-semibold hover:bg-slate-100 dark:border-indigo-400/40 dark:hover:bg-indigo-950">Sign out</button>}
             </div>
             <div className="grid w-full grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
