@@ -19,7 +19,9 @@ export type NavigationPhase =
 
 export interface ScheduleResolution {
   groupBExplorationEndConfirmed?: boolean;
+  groupBMimeEndMinutes?: number | null;
   groupCMimeAndDispersal?: 'mime-then-dispersal' | 'dispersal-only' | null;
+  groupCMimeEndMinutes?: number | null;
 }
 
 export interface NavigationDecision {
@@ -41,7 +43,9 @@ export interface NavigationDecisionInput {
   registrationComplete: boolean;
   completedPlaceIds?: readonly string[];
   groupBExplorationEndConfirmed?: boolean;
+  groupBMimeEndMinutes?: number | null;
   groupCMimeAndDispersal?: 'mime-then-dispersal' | 'dispersal-only' | null;
+  groupCMimeEndMinutes?: number | null;
 }
 
 const minute = (hour: number, value: number) => hour * 60 + value;
@@ -81,7 +85,9 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
     registrationComplete,
     completedPlaceIds = [],
     groupBExplorationEndConfirmed = ZEPHYR_SCHEDULE_NOTES.groupBExplorationEnd.confirmed,
+    groupBMimeEndMinutes = null,
     groupCMimeAndDispersal = ZEPHYR_SCHEDULE_NOTES.groupCMimeAndDispersal.resolution,
+    groupCMimeEndMinutes = null,
   } = input;
   const group = ZEPHYR_GROUPS[groupId];
   const completed = new Set(completedPlaceIds);
@@ -172,10 +178,19 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
       return decision('schedule-review-required', null, null, 'Administrator confirmation required', ZEPHYR_SCHEDULE_NOTES.groupBExplorationEnd.message, false, -1, true);
     }
     if (nowMinutes >= minute(12, 5) && nowMinutes < minute(12, 20)) {
-      return decision('going-to-show', 'spot-ensemble', 'Mime Show', 'Proceed to Mime Show', 'The Mime Show starts at 12:10 PM. Its end time has not been supplied; dispersal remains scheduled from 12:20 PM.', true);
+      return decision('going-to-show', 'spot-ensemble', 'Mime Show', 'Proceed to Mime Show', 'The Mime Show begins at 12:10 PM. Reaching the field does not complete the show.', true);
     }
     if (nowMinutes >= minute(12, 20) && nowMinutes < minute(12, 30)) {
-      return decision('dispersal', 'spot-parking', 'Dispersal Area / Main Gate', 'Proceed to dispersal', 'Follow the campus route to the designated dispersal area.', true);
+      if (groupBMimeEndMinutes === null || groupBMimeEndMinutes === undefined) {
+        return decision('schedule-review-required', null, null, 'Administrator confirmation required', 'Group B Mime Show end time is missing. Keep parents at the show; do not start dispersal navigation until its end time is configured.', true, -1, true);
+      }
+      if (groupBMimeEndMinutes < minute(12, 10) || groupBMimeEndMinutes > minute(12, 30)) {
+        return decision('schedule-review-required', null, null, 'Invalid Group B show end time', 'The configured Mime Show end time must be between 12:10 PM and 12:30 PM. Dispersal navigation is blocked.', false, -1, true);
+      }
+      if (nowMinutes < groupBMimeEndMinutes) {
+        return decision('at-show', 'spot-ensemble', 'Mime Show', 'Mime Show in progress', 'Remain at the Mime Show until the administrator-configured end time.', true);
+      }
+      return decision('dispersal', 'spot-parking', 'Dispersal Area / Main Gate', 'Proceed to dispersal', 'The configured Mime Show end time has passed. Follow the campus route to dispersal.', true);
     }
     if (nowMinutes >= minute(12, 30)) {
       return decision('event-complete', null, null, 'Group B programme complete', 'The configured Group B programme has ended.');
@@ -192,11 +207,23 @@ export function resolveZephyrNavigation(input: NavigationDecisionInput): Navigat
     if (!groupCMimeAndDispersal) {
       return decision('schedule-review-required', null, null, 'Administrator confirmation required', ZEPHYR_SCHEDULE_NOTES.groupCMimeAndDispersal.message, false, -1, true);
     }
-    if (groupCMimeAndDispersal === 'mime-then-dispersal' && nowMinutes < minute(15, 50)) {
-      return decision('going-to-show', 'spot-ensemble', 'Mime Show', 'Proceed to Mime Show', 'The Mime Show is scheduled for 3:50 PM. Administrator resolution is set to show first, then dispersal.', true);
-    }
-    if (nowMinutes >= minute(15, 50) && nowMinutes < minute(16, 0)) {
-      return decision('dispersal', 'spot-parking', 'Dispersal Area / Main Gate', 'Proceed to dispersal', 'Follow the campus route to the designated dispersal area.', true);
+    if (groupCMimeAndDispersal === 'dispersal-only') {
+      if (nowMinutes < minute(16, 0)) {
+        return decision('dispersal', 'spot-parking', 'Dispersal Area / Main Gate', 'Proceed to dispersal', 'Administrator resolved the Group C timetable conflict in favour of dispersal. The route activates five minutes before the 3:50 PM dispersal window.', true);
+      }
+    } else {
+      if (groupCMimeEndMinutes === null || groupCMimeEndMinutes === undefined) {
+        return decision('going-to-show', 'spot-ensemble', 'Mime Show', 'Proceed to Mime Show', 'The Mime Show is scheduled for 3:50 PM. Its ending time is not configured; remain at the show and do not switch to dispersal automatically.', true);
+      }
+      if (groupCMimeEndMinutes < minute(15, 50) || groupCMimeEndMinutes > minute(16, 0)) {
+        return decision('schedule-review-required', null, null, 'Invalid Group C show end time', 'The Group C Mime Show end time must be between 3:50 PM and 4:00 PM. Dispersal navigation is blocked.', false, -1, true);
+      }
+      if (nowMinutes < groupCMimeEndMinutes) {
+        return decision('at-show', 'spot-ensemble', 'Mime Show', 'Mime Show in progress', 'Remain at the Mime Show until its administrator-configured end time.', true);
+      }
+      if (nowMinutes < minute(16, 0)) {
+        return decision('dispersal', 'spot-parking', 'Dispersal Area / Main Gate', 'Proceed to dispersal', 'The configured Mime Show end time has passed. Follow the campus route to dispersal.', true);
+      }
     }
     if (nowMinutes >= minute(16, 0)) {
       return decision('event-complete', null, null, 'Group C programme complete', 'The configured Group C programme has ended.');
@@ -213,6 +240,8 @@ export function getNavigationDecisionForTests(
   return resolveZephyrNavigation({
     ...input,
     groupBExplorationEndConfirmed: resolution?.groupBExplorationEndConfirmed,
+    groupBMimeEndMinutes: resolution?.groupBMimeEndMinutes,
     groupCMimeAndDispersal: resolution?.groupCMimeAndDispersal,
+    groupCMimeEndMinutes: resolution?.groupCMimeEndMinutes,
   });
 }
