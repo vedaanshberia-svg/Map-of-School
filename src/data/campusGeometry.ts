@@ -739,7 +739,7 @@ export const CAMPUS_PLACES: CampusPlace[] = [
     buildingName: 'Yoga Pavilion',
     floor: 'Check-In & Info Pavilion',
     description:
-      'Zephyr 2026 Registration Desk at the Yoga Pavilion where every visitor checks in to record attendance and launch guided navigation.',
+      'Zephyr 2026 Registration Desk at the Yoga Pavilion where each parent group completes GPS-verified registration before guided campus navigation.',
     keywords: ['registration', 'desk', 'yoga', 'pavilion', 'check-in', 'entry', 'pass'],
     entranceNodeId: 'postFieldSouth',
     local: REGISTRATION_DESK_LOCAL,
