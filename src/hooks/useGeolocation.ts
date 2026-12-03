@@ -54,7 +54,7 @@ export function useGeolocation(): UseGeolocationReturn {
   const compassHeadingRef = useRef<number | null>(null);
   const lastAcceptedSampleRef = useRef<RawGpsSample | null>(null);
   const kalmanFilterRef = useRef<GpsKalmanFilter>(new GpsKalmanFilter(3.0));
-  const averagingBufferRef = useRef<CoordinateAveragingBuffer>(new CoordinateAveragingBuffer(5));
+  const averagingBufferRef = useRef<CoordinateAveragingBuffer>(new CoordinateAveragingBuffer(3));
 
   const clearExistingWatch = useCallback(() => {
     if (typeof navigator !== 'undefined' && navigator.geolocation) {
@@ -117,17 +117,26 @@ export function useGeolocation(): UseGeolocationReturn {
         setErrorMessage('The device returned a stale location fix. Waiting for a fresh GPS reading.');
         return;
       }
+      const reportedSpeed =
+        pos.coords.speed !== null && Number.isFinite(pos.coords.speed) ? pos.coords.speed : null;
+      // Device GPS course is meaningful only while moving; compass heading can still
+      // update independently while stationary on supported devices.
       const nativeHeading =
-        pos.coords.heading !== null && Number.isFinite(pos.coords.heading)
+        reportedSpeed !== null &&
+        reportedSpeed >= 0.5 &&
+        pos.coords.heading !== null &&
+        Number.isFinite(pos.coords.heading)
           ? pos.coords.heading
           : null;
+      const reportedAccuracy = Number.isFinite(pos.coords.accuracy) && pos.coords.accuracy > 0
+        ? pos.coords.accuracy
+        : 999;
       const incoming: RawGpsSample = {
         lat: pos.coords.latitude,
         lng: pos.coords.longitude,
-        accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 12,
-        heading: nativeHeading ?? compassHeadingRef.current,
-        speed:
-          pos.coords.speed !== null && Number.isFinite(pos.coords.speed) ? pos.coords.speed : null,
+        accuracy: reportedAccuracy,
+        heading: compassHeadingRef.current ?? nativeHeading,
+        speed: reportedSpeed,
         timestamp: pos.timestamp || now,
       };
       applySample(incoming, 'gps');
@@ -190,6 +199,15 @@ export function useGeolocation(): UseGeolocationReturn {
     setStatus('prompting');
     setErrorMessage(null);
 
+    // iOS Safari requires an explicit user-gesture permission request for motion
+    // sensors. Other browsers ignore this optional method and continue with GPS.
+    const orientationApi = DeviceOrientationEvent as typeof DeviceOrientationEvent & {
+      requestPermission?: () => Promise<'granted' | 'denied'>;
+    };
+    if (typeof orientationApi?.requestPermission === 'function') {
+      void orientationApi.requestPermission().catch(() => undefined);
+    }
+
     navigator.geolocation.getCurrentPosition(
       applyGpsFix,
       handleGpsError,
@@ -234,19 +252,7 @@ export function useGeolocation(): UseGeolocationReturn {
       window.addEventListener('deviceorientation', handleOrientation, true);
     }
 
-    const highFreqPollInterval = window.setInterval(() => {
-      if (typeof navigator === 'undefined' || !navigator.geolocation) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (!startedRef.current) return;
-      navigator.geolocation.getCurrentPosition(
-        applyGpsFix,
-        () => {},
-        HIGH_PRECISION_WATCH_OPTIONS,
-      );
-    }, 1500);
-
     return () => {
-      window.clearInterval(highFreqPollInterval);
       clearExistingWatch();
       if (typeof window !== 'undefined') {
         window.removeEventListener('deviceorientationabsolute', handleOrientation, true);
