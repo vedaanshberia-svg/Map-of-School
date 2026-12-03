@@ -1,0 +1,33 @@
+name: Zephyr quality checks
+
+on:
+  push:
+    branches:
+      - main
+      - zephyr-v4-campus-navigation
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Type check
+        run: npm run lint
+      - name: Run unit tests
+        run: npm test
+      - name: Build production app
+        run: npm run build
