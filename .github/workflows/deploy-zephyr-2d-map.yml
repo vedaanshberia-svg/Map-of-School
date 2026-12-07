@@ -27,10 +27,8 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Configure GitHub Pages
+      - name: Read GitHub Pages configuration
         uses: actions/configure-pages@v5
-        with:
-          enablement: true
 
       - name: Upload the static map site
         uses: actions/upload-pages-artifact@v3

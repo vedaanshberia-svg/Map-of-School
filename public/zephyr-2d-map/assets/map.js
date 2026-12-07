@@ -40,20 +40,20 @@
   ]);
   const places = {
     art:{name:'Art Gallery Walk',icon:'A',x:1446,y:446,node:'yogaRightMid',label:[1468,421]},
-    thrift:{name:'Thrift Store',icon:'T',x:790,y:255,node:'thriftEnt',label:[812,239]},
+    thrift:{name:'Thrift Store',icon:'T',x:790,y:344,node:'thriftEnt',label:[812,332]},
     live:{name:'Live Music',icon:'♫',x:875,y:456,node:'liveMusicMid',label:[897,437]},
     simulation:{name:'Simulation Area',icon:'S',x:480,y:542,node:'simPathway',label:[332,584]},
     puppet:{name:'Puppet Show',icon:'P',x:405,y:435,node:'puppetStage',label:[427,425]},
-    food:{name:'Food Court',icon:'F',x:380,y:290,node:'Ain',label:[240,263]},
+    food:{name:'Food Court',icon:'F',x:405,y:290,node:'Ain',label:[245,263]},
     vr:{name:'VR Gate',icon:'V',x:935,y:592,node:'darkRoomEnt',label:[957,618]},
-    stage:{name:'Stage Show',icon:'S',x:536,y:700,node:'Gent',label:[557,688]},
+    stage:{name:'Stage Show',icon:'S',x:654,y:665,node:'Gent',label:[676,647]},
     mime:{name:'Mime Show',icon:'M',x:1659,y:527,node:'pitchE',label:[1681,509]},
     dispersal:{name:'Dispersal Area',icon:'D',x:1020,y:760,node:'s2',label:[1042,783]}
   };
   const groupSettings = {
-    green:{start:'postFieldSouth',registration:{x:1368,y:452,label:[1260,505]},sequence:['art','thrift','live','simulation','puppet','food']},
+    green:{start:'postFieldSouth',registration:{x:1365,y:518,label:[1195,570]},sequence:['art','thrift','live','simulation','puppet','food']},
     red:{start:'regRed',registration:{x:560,y:542,label:[577,575]},sequence:['live','simulation','puppet','food','thrift','art']},
-    blue:{start:'postFieldSouth',registration:{x:1368,y:452,label:[1260,505]},sequence:['live','simulation','puppet','food','thrift','art']}
+    blue:{start:'postFieldSouth',registration:{x:1365,y:518,label:[1195,570]},sequence:['live','simulation','puppet','food','thrift','art']}
   };
   const settings = groupSettings[routeMode] || groupSettings.green;
   const adjacency = Object.fromEntries(Object.keys(nodes).map(id => [id, []]));
