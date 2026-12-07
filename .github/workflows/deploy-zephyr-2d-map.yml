@@ -27,6 +27,14 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Validate the static map script
+        run: |
+          test -s public/zephyr-2d-map/index.html
+          test -s public/zephyr-2d-map/group-a/index.html
+          test -s public/zephyr-2d-map/group-b/index.html
+          test -s public/zephyr-2d-map/group-c/index.html
+          node --check public/zephyr-2d-map/assets/map.js
+
       - name: Read GitHub Pages configuration
         uses: actions/configure-pages@v5
 
