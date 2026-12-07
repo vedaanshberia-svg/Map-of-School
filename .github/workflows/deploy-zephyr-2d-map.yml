@@ -1,0 +1,42 @@
+name: Deploy Zephyr 2D Campus Maps
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "public/zephyr-2d-map/**"
+      - ".github/workflows/deploy-zephyr-2d-map.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: zephyr-campus-map-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Upload the static map site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public/zephyr-2d-map
+
+      - name: Publish the map site
+        id: deployment
+        uses: actions/deploy-pages@v4
